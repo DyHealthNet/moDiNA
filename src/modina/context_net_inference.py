@@ -276,7 +276,7 @@ def napy_bi_nom(nom_phenotypes: pd.DataFrame, bi_phenotypes: pd.DataFrame, num_w
         return [None]
 
     output = napy.chi_squared(discrete_phenotypes, axis=1, threads=num_workers, nan_value=nan_value, use_numba=False,
-                              return_types=['p_unadjusted', TEST_EFFECT_SIZES['chi2'], 'n'])
+                              return_types=['p_unadjusted', TEST_EFFECT_SIZES['chi2'], 'n'], cochran_filter=True)
     results = _napy_formatting(output, [cols], 'chi2')
     assert results is not None, "Results should not be None here."
 

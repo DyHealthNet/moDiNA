@@ -242,7 +242,7 @@ def stat_test_centrality(context1, context2, meta_file, test_type='nonparametric
             combined['context'] = [0] * len(cat1) + [1] * len(cat2)
             combined, colnames = _df_to_numpy(combined)
 
-            result = napy.chi_squared(combined, axis=1, threads=num_workers, use_numba=False, return_types=[return_p, return_e], nan_value=nan_value)
+            result = napy.chi_squared(combined, axis=1, threads=num_workers, use_numba=False, return_types=[return_p, return_e], nan_value=nan_value, cochran_filter=True)
             p = pd.DataFrame(result[return_p], index=colnames, columns=colnames)['context'].drop('context')
             e = pd.DataFrame(result[return_e], index=colnames, columns=colnames)['context'].drop('context')
             _collect(p.index, p.to_numpy(), e.reindex(p.index).to_numpy(), 'chi2')
