@@ -125,8 +125,7 @@ _R2_SCALE_TEST_TYPES = {'anova', 'kruskal'}
 
 
 # Transform raw effect sizes onto a common, absolute r² (variance-explained) scale.
-# Unlike probit_rescaling's rank-based normalization (which only makes effect sizes comparable
-# relative to the observed sample), this uses known statistical conversions so that a given
+# This uses known statistical conversions so that a given
 # transformed-E value has the same interpretation ("proportion of variance explained")
 # regardless of which test produced it:
 #   - pearson (r), spearman (rho), mwu (rank-biserial rb), ttest (already converted to
@@ -136,8 +135,8 @@ _R2_SCALE_TEST_TYPES = {'anova', 'kruskal'}
 #   - anova (partial eta²) and kruskal (eta²) are already r²-equivalent quantities -> used as-is.
 # Sign is preserved for the squared test types (sign(r) * r²); the r²-scale test types have no
 # natural direction and their raw effect size is already non-negative, so this is a no-op there.
-# Operates on each context independently (no cross-context pooling is needed, unlike
-# probit_rescaling), but takes a (scores1, scores2) pair for calling-convention parity.
+# Operates on each context independently, but takes a (scores1, scores2) pair for
+# calling-convention parity.
 def effect_size_to_r2(scores1, scores2, metric='transformed-E'):
     scores1 = scores1.copy()
     scores2 = scores2.copy()
@@ -154,93 +153,28 @@ def _r2_transform(raw_e, test_type):
     return np.where(r2_scale, raw, np.sign(raw) * raw ** 2)
 
 
-# Probit rescaling (rank-based normalization)
-def probit_rescaling(scores1, scores2, metric='rescaled-E'):
-    # Remove variables flagged (single observed category, or entirely missing) in only one of
-    # the two contexts, so scores1/scores2 are row-aligned below. This is often the first point
-    # in a pipeline where both contexts' scores meet (e.g. the Nextflow pipeline's
-    # rescaling_networks.py, which reads scores1/scores2 straight from CSV before any filtering
-    # or differential-network step has a chance to reconcile them).
-    scores1, scores2, _, _, removed_variables = reconcile_flagged_variables(scores1, scores2)
-
-    scores1 = scores1.copy()
-    scores2 = scores2.copy()
-
-    # Always attach the (possibly empty) removed-variables list, so a direct Python caller can
-    # inspect it via scores1.attrs['removed_variables'] even without going through a Nextflow bin
-    # script or passing a 'path' anywhere.
-    scores1.attrs['removed_variables'] = removed_variables
-    scores2.attrs['removed_variables'] = removed_variables
-
-    if metric != 'rescaled-E':
-        raise ValueError(f"Invalid metric '{metric}'. Only 'rescaled-E' is supported.")
-
-    metric_raw = 'raw-E'
-    scores1[metric] = np.nan
-    scores2[metric] = np.nan
-
-    if not scores1['test_type'].equals(scores2['test_type']):
-        raise ValueError("scores1 and scores2 must have identical 'test_type' columns.")
-
-    for test in np.unique(scores1['test_type']):
-        idx1 = scores1['test_type'] == test
-        idx2 = scores2['test_type'] == test
-        v1 = scores1.loc[idx1, metric_raw].to_numpy()
-        v2 = scores2.loc[idx2, metric_raw].to_numpy()
-        combined = np.concatenate([v1, v2])
-
-        # Folded probit: rank |raw-E| so association strength (not sign) determines rank.
-        # Sign is restored afterward, so strong negative associations rank equally to
-        # strong positive ones. For non-negative test types sign=+1 always (no-op).
-        probit_vals = np.sign(combined) * _probit_magnitude(np.abs(combined))
-
-        scores1.loc[idx1, metric] = probit_vals[:len(v1)]
-        scores2.loc[idx2, metric] = probit_vals[len(v1):]
-
-    return scores1, scores2
-
-
-# Map non-negative values onto a probit scale by their rank, pooled over all values given.
-# Percentiles are mapped to (0.5, 0.975) so norm.ppf gives values in [0, 1.96]:
-# rank 1 -> percentile 0.5 -> probit 0.0; rank n -> percentile 0.975 -> probit 1.96
-# (z-score for p=0.05 two-sided). (rank-1)/(n-1) eliminates n-dependency at both endpoints.
-# A single value has no rank information and is mapped to 0.
-def _probit_magnitude(abs_values):
-    abs_values = np.asarray(abs_values, dtype=float)
-    n = len(abs_values)
-    if n == 1:
-        return np.zeros(1)
-    ranks = stats.rankdata(abs_values)
-    percentiles = 0.5 + (ranks - 1) / (n - 1) * 0.475
-    return stats.norm.ppf(percentiles)
-
-
 # Add the per-context score columns that every differential metric is built from (see
-# metrics.SCORE_TYPES): P = 1 - p, LP = -log10(p), RE = rank-based probit rescaled effect size,
-# VE = variance-explained effect size, and the products LPxRE and LPxVE.
+# metrics.SCORE_TYPES): P = 1 - p, LP = -log10(p), VE = variance-explained effect size, and the product LPxVE.
 # p is the p-value column chosen by metric_pvalue: 'adj-P' (multiple-testing adjusted, default) or
 # 'raw-P' (unadjusted). P, LP and VE are always recomputed from that column and 'raw-E' rather than
-# reusing cached 'log-P', 'inv-P' or 'transformed-E' columns. RE reuses 'rescaled-E' when both
-# contexts already carry it, as it is a joint cross-context transform that the pipeline computes
-# before filtering.
+# reusing cached 'log-P', 'inv-P' or 'transformed-E' columns.
 def add_score_columns(scores1, scores2, metric_pvalue='adj-P'):
-    if 'rescaled-E' in scores1.columns and 'rescaled-E' in scores2.columns:
-        scores1 = scores1.copy()
-        scores2 = scores2.copy()
-    else:
-        scores1, scores2 = probit_rescaling(scores1, scores2, metric='rescaled-E')
+    # Remove variables flagged (single observed category, or entirely missing) in only one of the two contexts, so
+    # that scores1 and scores2 are row-aligned for the between-context differences computed from these columns.
+    scores1, scores2, _, _, removed_variables = reconcile_flagged_variables(scores1, scores2)
+    scores1 = scores1.copy()
+    scores2 = scores2.copy()
+    scores1.attrs['removed_variables'] = removed_variables
+    scores2.attrs['removed_variables'] = removed_variables
 
     for scores in (scores1, scores2):
         p = _pvalues(scores, metric_pvalue)
         lp = _neglog10_p(p)
-        re = scores['rescaled-E'].to_numpy(dtype=float)
         ve = _r2_transform(scores['raw-E'], scores['test_type'])
         scores['P'] = 1.0 - p
         scores['LP'] = lp
-        scores['RE'] = re
         scores['VE'] = ve
         # + 0.0 turns -0.0 into 0.0
-        scores['LPxRE'] = lp * re + 0.0
         scores['LPxVE'] = lp * ve + 0.0
 
     return scores1, scores2
@@ -276,7 +210,7 @@ def find_flagged_variables(scores1: pd.DataFrame, scores2: pd.DataFrame) -> list
 #     fewer than n_min_valid samples there (both dropped individually, see compute_context_scores'
 #     scores_na handling) even though the same pair tested fine in the other context.
 # Both leave scores1/scores2 with a mismatched, un-aligned set of rows, which breaks every
-# downstream step that assumes they're row-aligned (e.g. _subtract_edges, probit_rescaling). An
+# downstream step that assumes they're row-aligned (e.g. _subtract_edges, add_score_columns). An
 # inner merge on (label1, label2, test_type) fixes both at once: any pair missing from either
 # side -- for either reason -- is naturally dropped from both, and the two DataFrames
 # reconstructed from the merge are guaranteed row-count-equal and identically ordered, so nothing

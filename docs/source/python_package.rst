@@ -198,18 +198,18 @@ Parameters:
 
 - ``context1``, ``context2``: pandas DataFrames containing the observed data for the two contexts (rows: samples, columns: variables).
 - ``meta_file``: pandas DataFrame specifying the variable metadata. Must contain the columns ``label`` and ``type`` describing each variable and its data type.
-- ``edge_metric``: Edge-level metric used to compute the differential network. Options are ``'diff-P'``, ``'diff-LP'``, ``'diff-RE'``, ``'diff-VE'``, ``'diff-LPxRE'``, ``'diff-LPxVE'``, ``'sum-LP-VE'``, ``'sum-LP-RE'`` and ``'diff-Z'`` (see :ref:`diffnet`).
-- ``node_metric``: Node-level metric used to compute the differential network. Options are ``'<family>-<score>'`` with family ``WDC``, ``PRC`` or ``STC`` and score ``P``, ``LP``, ``RE``, ``VE``, ``LPxRE`` or ``LPxVE`` (e.g. ``'STC-P'``, ``'PRC-LPxRE'``) (see :ref:`diffnet`).
+- ``edge_metric``: Edge-level metric used to compute the differential network. Options are ``'diff-P'``, ``'diff-LP'``, ``'diff-VE'``, ``'diff-LPxVE'``, ``'sum-LP-VE'`` and ``'diff-Z'`` (see :ref:`diffnet`).
+- ``node_metric``: Node-level metric used to compute the differential network. Options are ``'STC-<score>'`` (statistical test centrality) with score ``P``, ``LP``, ``VE`` or ``LPxVE`` (e.g. ``'STC-P'``, ``'STC-LPxVE'``) (see :ref:`diffnet`).
 - ``ranking_alg``: Ranking algorithm applied to the differential network. Options include ``'PageRank+'``, ``'PageRank'``, ``'MeanEdgeRank'``, ``'MedianEdgeRank'``, ``'MaxEdgeRank'``, ``'nodeRank'``, ``'MeanProductRank'``, ``'MedianProductRank'``, ``'MaxProductRank'``, ``'MeanMinRank'``, ``'MedianMinRank'`` and ``'MaxMinRank'``. Defaults to ``'PageRank+'``.
 - ``filter_method``: Filtering method. Options include ``'degree'``, ``'density'``. Required when ``filter_target`` is not ``None``.
 - ``filter_param``: Parameter controlling the filtering strength.
 - ``filter_target``: Which network to filter. ``None`` (default) performs no filtering. ``'context-specific'`` filters the two context networks *before* constructing the differential network (using ``filter_metric`` and ``filter_rule``); ``'differential'`` filters the differential network *after* its construction, directly on the computed ``edge_metric`` (in this case ``filter_metric`` and ``filter_rule`` are ignored). When ``filter_target`` is not ``None``, ``filter_method`` must be provided.
-- ``filter_metric``: Edge metric used for filtering. Options include ``'raw-P'`` (unadjusted p-value), ``'adj-P'`` (multiple testing-adjusted p-value) and ``'rescaled-E'``. Only used when ``filter_target='context-specific'``.
+- ``filter_metric``: Edge metric used for filtering. Options include ``'raw-P'`` (unadjusted p-value), ``'adj-P'`` (multiple testing-adjusted p-value) and ``'transformed-E'`` (variance-explained effect size, ``VE``). Only used when ``filter_target='context-specific'``.
 - ``filter_rule``: Rule used to integrate the two networks during filtering. Options include ``'union'`` and ``'zero'``. Only used when ``filter_target='context-specific'``.
 - ``test_type``: Statistical test used for association score calculation. Options include ``'parametric'`` and ``'nonparametric'``. Defaults to ``'nonparametric'``.
 - ``nan_value``: Numerical value used to replace missing values in the context data. If ``None``, an error is raised when missing values are present.
 - ``correction``: Multiple testing correction method. Options include ``'bh'`` (Benjamini-Hochberg) or ``'by'`` (Benjamini–Yekutieli). Defaults to ``'bh'``.
-- ``metric_pvalue``: P-value the p-value based scores (``P``, ``LP``, ``LPxRE``, ``LPxVE`` and ``diff-Z``) are computed from: ``'adj-P'`` (multiple testing-adjusted) or ``'raw-P'`` (unadjusted). Both p-values are always stored, so the adjusted p-values remain available when the metrics use ``'raw-P'``. For the ``STC`` node metrics it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to ``'adj-P'``.
+- ``metric_pvalue``: P-value the p-value based scores (``P``, ``LP``, ``LPxVE`` and ``diff-Z``) are computed from: ``'adj-P'`` (multiple testing-adjusted) or ``'raw-P'`` (unadjusted). Both p-values are always stored, so the adjusted p-values remain available when the metrics use ``'raw-P'``. For the ``STC`` node metrics it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to ``'adj-P'``.
 - ``num_workers``: Number of parallel workers used during score computation. Defaults to ``1``.
 - ``n_min_valid``: Minimum number of samples, after pairwise removal of missing values, that a pairwise association test must be based on. Edges tested on fewer samples in either context are removed from both context networks. Defaults to ``10``.
 - ``project_path``: Optional directory where intermediate results and output files will be stored.
@@ -220,9 +220,9 @@ Parameters:
 
     Based on an extensive benchmark analysis performed on simulated data, we recommend the following pipeline configuration:
 
-    - Edge Metric: ``diff-LPxRE``
-    - Node Metric: ``STC-P``
-    - Ranking Algorithm: ``PageRank+``
+    - Edge Metric: ``diff-Z``
+    - Node Metric: ``STC-LPxVE``
+    - Ranking Algorithm: ``MaxMinRank``
 
 
 Returns:
@@ -245,9 +245,9 @@ Example:
         context1=context1,
         context2=context2,
         meta_file=meta,
-        edge_metric='diff-LPxRE',
-        node_metric='STC-P',
-        ranking_alg='PageRank+',
+        edge_metric='diff-Z',
+        node_metric='STC-LPxVE',
+        ranking_alg='MaxMinRank',
         filter_target='context-specific',
         filter_method='density',
         filter_param=0.5,
@@ -377,8 +377,8 @@ desired network characteristic. The ``degree`` method reduces a network to a spe
 Filtering the context-specific networks (``filter`` / ``filter_single``)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Context-specific filtering orders the edges of each context network according to a ``filter_metric`` — either the
-unadjusted p-value (``'raw-P'``), the multiple testing-adjusted p-value (``'adj-P'``) or the absolute Z-score-normalized
-effect size (``'rescaled-E'``).
+unadjusted p-value (``'raw-P'``), the multiple testing-adjusted p-value (``'adj-P'``) or the absolute
+variance-explained effect size (``'transformed-E'``, see ``VE`` below).
 
 When filtering the two context networks jointly with ``filter``, there are two alternative rules for integrating them.
 The ``union`` rule retains all edges that are present in either network, preserving their original association scores.
@@ -387,9 +387,8 @@ If the node metrics should also reflect edges that are only present in one conte
 Under the ``zero`` rule, removed edges are treated as missing and will be assigned insignificant p-values of 1.0 and effect sizes of 0.0 in downstream calculations.
 
 The ``filter_single`` function filters a single network with the same ``filter_method``/``filter_param``/``filter_metric``
-options, but without a ``filter_rule`` (there is only one network, so nothing has to be integrated). Filtering a single
-network on ``'rescaled-E'`` requires the ``rescaled-E`` column to already be present, since it is produced by a joint
-rescaling over both contexts; otherwise filter on ``'raw-P'`` or ``'adj-P'``.
+options, but without a ``filter_rule`` (there is only one network, so nothing has to be integrated). The
+variance-explained effect size is computed per network, so a single network can be filtered on it as well.
 
 Parameters:
 
@@ -397,7 +396,7 @@ Parameters:
 - ``context1``, ``context2``: pandas DataFrames with the raw context data for Context 1 and Context 2.
 - ``filter_method``: Filtering method to apply. Options include ``'degree'`` or ``'density'``. Defaults to None (no filtering).
 - ``filter_param``: Parameter controlling the strength or threshold of the filtering method.
-- ``filter_metric``: Edge metric used as the basis for filtering. Options include the unadjusted p-value (use ``'raw-P'``), the multiple testing-adjusted p-value (use ``'adj-P'``) or the absolute value of the Z-score-normalized effect size (use ``'rescaled-E'``).
+- ``filter_metric``: Edge metric used as the basis for filtering. Options include the unadjusted p-value (use ``'raw-P'``), the multiple testing-adjusted p-value (use ``'adj-P'``) or the absolute variance-explained effect size (use ``'transformed-E'``).
 - ``filter_rule``: Rule used to integrate the two networks during filtering. Options include ``'union'`` and ``'zero'`` .
 - ``path``: Optional path to save the filtered scores and context data as CSV files. Defaults to None.
 
@@ -434,7 +433,7 @@ Examples:
         context2=context2,
         filter_method='density',
         filter_param=0.8,
-        filter_metric='rescaled-E',
+        filter_metric='transformed-E',
         filter_rule='zero'
     )
 
@@ -454,7 +453,7 @@ Filtering the differential network (``filter_differential``)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Instead of filtering the context-specific networks, the **differential** network itself can be filtered after it has
 been constructed. Because the differential network is a single graph whose edges already carry the chosen ``edge_metric``
-(e.g. ``diff-RE``, ``diff-LP``), there is nothing to integrate across contexts and no p-value-vs-effect-size choice to make:
+(e.g. ``diff-Z``, ``diff-LP``), there is nothing to integrate across contexts and no p-value-vs-effect-size choice to make:
 filtering always keeps the strongest edges according to the computed ``edge_metric``. Consequently, ``filter_metric`` and
 ``filter_rule`` do not apply here.
 
@@ -481,7 +480,7 @@ Example:
 
     edges_filtered, edge_node_stats = filter_differential(
         edges_diff=edges_diff,
-        edge_metric='diff-RE',
+        edge_metric='diff-Z',
         filter_method='degree',
         filter_param=5
     )
@@ -511,15 +510,12 @@ p-value and :math:`E` the effect size:
 
 - ``P`` :math:`= 1 - p`: linear significance.
 - ``LP`` :math:`= -\log_{10}(p)`: log significance, which resolves p-values across orders of magnitude.
-- ``RE``: rank-based rescaled effect size. Per test type, the absolute effect sizes of both contexts
-  are pooled, ranked and mapped onto a probit scale between 0 and 1.96; the sign is restored. Since effect
-  sizes from data type-specific tests are located on different scales, this makes them comparable
-  relative to the observed data.
 - ``VE``: variance-explained effect size. Correlation-like effect sizes (Pearson, Spearman,
   rank-biserial, point-biserial, Cramér's V) are squared with their sign retained; partial
-  :math:`\eta^2` and :math:`\eta^2` are already variance-explained and used as is. A given value has the
-  same interpretation for every test and dataset.
-- ``LPxRE`` :math:`= LP \cdot RE` and ``LPxVE`` :math:`= LP \cdot VE`: combine the evidence for an
+  :math:`\eta^2` and :math:`\eta^2` are already variance-explained and used as is. Since effect sizes from
+  data type-specific tests are located on different scales, this puts them on a common scale: a given value has
+  the same interpretation for every test and dataset.
+- ``LPxVE`` :math:`= LP \cdot VE`: combines the evidence for an
   association with its strength and direction, so that only significant *and* substantial
   associations obtain a high score.
 
@@ -529,17 +525,16 @@ edge output (``raw-P_<context>`` and ``adj-P_<context>``), so the adjusted p-val
 entering the metrics.
 
 .. note::
-   ``LP`` (and therefore ``LPxRE`` and ``LPxVE``) depends on the sample size as well as on the effect
+   ``LP`` (and therefore ``LPxVE``) depends on the sample size as well as on the effect
    size. Differential metrics built on it assume comparable effective (complete-case) sample sizes in
    both contexts. Because :math:`-\log_{10}(p)` grows roughly with the square of the test statistic, a small
    difference between two strong associations also gives a large ``diff-LP``. With imbalanced contexts or
-   strong, stable associations, prefer ``diff-Z`` (or the effect-size based scores ``RE`` and ``VE``).
+   strong, stable associations, prefer ``diff-Z`` (or the effect-size based score ``VE``).
 
 Edge metrics:
 
 - ``diff-<score>``: absolute difference of a score between the two contexts, for every score above.
-- ``sum-LP-VE`` and ``sum-LP-RE``: sum of ``diff-LP`` and ``diff-VE`` / ``diff-RE``, an additive
-  alternative to the products.
+- ``sum-LP-VE``: sum of ``diff-LP`` and ``diff-VE``, an additive alternative to the product.
 - ``diff-Z``: change of the standardised effect size between the contexts, in units of its standard error,
 
   .. math::
@@ -556,26 +551,21 @@ Edge metrics:
   associations are shrunk towards 0 as in ``diff-LP``. It needs the per-edge sample size column ``n``, which
   ``compute_context_scores`` writes. It uses no effect-size rescaling and can be combined with every node metric.
 
-Node metrics (``<family>-<score>``, for every score above):
+Node metrics (``STC-<score>``, for every score above):
 
-- ``WDC-<score>``: weighted degree centrality, i.e., the sum of the absolute score over a node's edges in each
-  context, normalized by the maximum per context; the metric is the absolute difference between the contexts.
-- ``PRC-<score>``: PageRank centrality with the absolute score as edge weight, normalized by the maximum per
-  context; the metric is the absolute difference between the contexts.
 - ``STC-<score>``: statistical test centrality. Each node is tested directly for a difference between the
   contexts (chi-squared test for nominal and binary nodes, Mann-Whitney U test for ordinal nodes, and t-test
   or Mann-Whitney U test for continuous nodes depending on ``test_type``), with multiple testing correction
   across nodes. The node output keeps both the unadjusted (``raw-P``) and the adjusted (``adj-P``) p-value of the
   node test; ``metric_pvalue`` selects which one the scores are derived from. The scores use that p-value and the absolute effect size (Cramér's V,
-  rank-biserial or point-biserial correlation), with ``RE`` rank-based within each test and ``VE`` the squared
-  effect size.
+  rank-biserial or point-biserial correlation), with ``VE`` the squared effect size.
 
 Parameters:
 
 - ``scores1``, ``scores2``: pandas DataFrames containing the statistical association scores of the two context-specific networks.
 - ``context1``, ``context2``: pandas DataFrames containing the observed data for the two contexts (rows: samples, columns: variables).
-- ``edge_metric``: Edge-level metric used to compute the differential network. Options are ``'diff-P'``, ``'diff-LP'``, ``'diff-RE'``, ``'diff-VE'``, ``'diff-LPxRE'``, ``'diff-LPxVE'``, ``'sum-LP-VE'``, ``'sum-LP-RE'`` and ``'diff-Z'`` (see :ref:`diffnet`).
-- ``node_metric``: Node-level metric used to compute the differential network. Options are ``'<family>-<score>'`` with family ``WDC``, ``PRC`` or ``STC`` and score ``P``, ``LP``, ``RE``, ``VE``, ``LPxRE`` or ``LPxVE`` (e.g. ``'STC-P'``, ``'PRC-LPxRE'``) (see :ref:`diffnet`).
+- ``edge_metric``: Edge-level metric used to compute the differential network. Options are ``'diff-P'``, ``'diff-LP'``, ``'diff-VE'``, ``'diff-LPxVE'``, ``'sum-LP-VE'`` and ``'diff-Z'`` (see :ref:`diffnet`).
+- ``node_metric``: Node-level metric used to compute the differential network. Options are ``'STC-<score>'`` (statistical test centrality) with score ``P``, ``LP``, ``VE`` or ``LPxVE`` (e.g. ``'STC-P'``, ``'STC-LPxVE'``) (see :ref:`diffnet`).
 - ``nan_value``: Numerical value used to replace missing values in the context data. If ``None``, an error is raised when missing values are present.
 - ``correction``: Multiple testing correction method. Options include ``'bh'`` (Benjamini-Hochberg) or ``'by'`` (Benjamini–Yekutieli). Defaults to ``'bh'``.
 - ``metric_pvalue``: P-value the p-value based scores are computed from: ``'adj-P'`` (multiple testing-adjusted) or ``'raw-P'`` (unadjusted). For the ``STC`` node metrics it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to ``'adj-P'``.
@@ -604,8 +594,8 @@ Example:
         scores2=scores_context2,
         context1=data_context1,
         context2=data_context2,
-        edge_metric='diff-LPxRE',
-        node_metric='STC-P',
+        edge_metric='diff-Z',
+        node_metric='STC-LPxVE',
         test_type='nonparametric',
         meta_file=meta
     )
@@ -668,12 +658,6 @@ A node needs to stand out in both.
 mean shift) or by its edges (an association change). Ties between equal minima are broken by the other rank.
 ``MaxMinRank`` combines this with the undiluted maximum edge statistic and finds both kinds of effect without
 filtering the differential network.
-
-Algorithms that combine node and edge metrics (``PageRank+`` and the ProductRank and MinRank algorithms)
-require both
-metrics to use the same effect-size rescaling: metrics based on ``RE`` (``*-RE``, ``*-LPxRE``,
-``sum-LP-RE``) cannot be combined with metrics based on ``VE`` (``*-VE``,
-``*-LPxVE``, ``sum-LP-VE``). P- and LP-based metrics can be combined with either.
 
 Parameters:
 

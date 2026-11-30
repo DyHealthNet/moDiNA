@@ -346,7 +346,7 @@ def napy_bi_cont(cont_phenotypes: pd.DataFrame, bi_phenotypes: pd.DataFrame, tes
         # docstring does not mention a group order). Uncorrected, every SIGNED binary-continuous
         # result is backwards relative to pearson 'r' / spearman 'rho' / mwu 'rb', which are all
         # conventional; a consistent flip does not cancel in a between-context difference, so it
-        # reverses the direction of signed effect sizes (rescaled-E and the RE / VE scores) for these
+        # reverses the direction of signed effect sizes (transformed-E and the VE scores) for these
         # pairs. Magnitudes, two-sided p-values and AUCs are unaffected, which is why it went
         # unnoticed. Normalised here, at the boundary, so raw-E is conventionally signed for every
         # consumer downstream (including statistics_utils.cohens_d_to_r).

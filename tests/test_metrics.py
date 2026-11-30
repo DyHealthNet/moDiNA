@@ -1,4 +1,4 @@
-"""Edge metrics, node metrics (WDC / PRC / STC) and the edge-statistic ranking algorithms
+"""Edge metrics, node metrics (STC) and the edge-statistic ranking algorithms
 (Mean/Median/MaxEdgeRank, Mean/Median/MaxProductRank, Mean/Median/MaxMinRank)."""
 
 import numpy as np
@@ -8,7 +8,7 @@ from scipy import stats
 
 import modina
 from modina.diff_net_construction import compute_diff_edges, compute_diff_nodes, stat_test_centrality
-from modina.metrics import (EDGE_METRICS, NODE_METRICS, RANKING_ALGORITHMS, ALG_REQUIRES, effect_rescaling)
+from modina.metrics import EDGE_METRICS, NODE_METRICS, RANKING_ALGORITHMS
 from modina.ranking import compute_ranking, productrank
 from modina.statistics_utils import fdr_correction
 
@@ -43,7 +43,7 @@ def test_edge_metric_columns_are_absolute(metric):
     assert (e[metric] >= 0).all()
 
 
-@pytest.mark.parametrize('metric, parts', [('sum-LP-VE', ('diff-LP', 'diff-VE')), ('sum-LP-RE', ('diff-LP', 'diff-RE'))])
+@pytest.mark.parametrize('metric, parts', [('sum-LP-VE', ('diff-LP', 'diff-VE'))])
 def test_sum_metrics_are_sums_of_parts(metric, parts):
     e = _edges(metric)
     assert np.allclose(e[metric], _edges(parts[0])[parts[0]] + _edges(parts[1])[parts[1]])
@@ -69,7 +69,7 @@ def test_metric_pvalue_selects_p_column(metric_pvalue):
         assert np.allclose(e[f'{col}_context1'], S1[col]) and np.allclose(e[f'{col}_context2'], S2[col])
 
 
-@pytest.mark.parametrize('metric', ['diff-P', 'diff-LPxRE', 'diff-Z'])
+@pytest.mark.parametrize('metric', ['diff-P', 'diff-LPxVE', 'diff-Z'])
 def test_raw_p_metrics_differ_from_adjusted(metric):
     adj = compute_diff_edges(S1.copy(), S2.copy(), metric)[0][metric]
     raw = compute_diff_edges(S1.copy(), S2.copy(), metric, metric_pvalue='raw-P')[0][metric]
@@ -93,7 +93,7 @@ def test_lp_ignores_stale_log_p_column():
     s1, s2 = S1.copy(), S2.copy()
     s1['log-P'] = 1000.0
     s2['log-P'] = -1000.0
-    for metric in ('diff-LP', 'diff-LPxRE'):
+    for metric in ('diff-LP', 'diff-LPxVE'):
         assert np.allclose(_edges(metric, s1, s2)[metric], _edges(metric)[metric])
 
 
@@ -149,7 +149,12 @@ def test_diff_z_needs_sample_size():
         _edges('diff-Z', S1.drop(columns='n'), S2.drop(columns='n'))
 
 
-@pytest.mark.parametrize('metric', ['diff-LPxRE-cap', 'diff-LPxVE-cap', 'STC-LPxRE-cap'])
+@pytest.mark.parametrize('metric', ['diff-LPxRE-cap', 'diff-LPxVE-cap', 'STC-LPxRE-cap',
+                                    # the rank-based effect-size rescaling (RE) was removed; only VE remains
+                                    'diff-RE', 'diff-LPxRE', 'sum-LP-RE', 'STC-RE', 'STC-LPxRE', 'WDC-RE',
+                                    'PRC-LPxRE',
+                                    # weighted degree and PageRank centrality were removed; only STC remains
+                                    'WDC-P', 'WDC-VE', 'PRC-LP', 'PRC-LPxVE'])
 def test_removed_capped_metrics_raise(metric):
     with pytest.raises(ValueError, match='Invalid'):
         if metric.startswith('diff-'):
@@ -161,7 +166,7 @@ def test_removed_capped_metrics_raise(metric):
 
 @pytest.mark.parametrize('metric', ['diff-L-P', 'diff-E', 'diff-T-E', 'diff-L-PE', 'int-IS-E', 'sum-diff-PE'])
 def test_removed_edge_metrics_raise(metric):
-    with pytest.raises(ValueError, match='diff-LPxRE'):
+    with pytest.raises(ValueError, match='diff-LPxVE'):
         _edges(metric)
 
 
@@ -180,28 +185,6 @@ def _context(seed, shift=0.0, n=120):
     return df, meta
 
 
-def test_wdc_matches_hand_computation():
-    s1 = _scores([0.1, 0.1, 0.1, 0.1], [0.5, -0.4, 0.3, 0.2])
-    s2 = _scores([0.1, 0.1, 0.1, 0.1], [0.1, 0.4, 0.0, 0.2])
-    ctx = pd.DataFrame(columns=list('abcd'))
-    nodes = compute_diff_nodes(s1, s2, ctx, ctx, 'WDC-VE')
-    # |VE| per node: context 1 a=.41 b=.34 c=.29 d=.04, context 2 a=.17 b=.01 c=.20 d=.04
-    w1 = pd.Series({'a': 0.25 + 0.16, 'b': 0.25 + 0.09, 'c': 0.16 + 0.09 + 0.04, 'd': 0.04})
-    w2 = pd.Series({'a': 0.01 + 0.16, 'b': 0.01, 'c': 0.16 + 0.04, 'd': 0.04})
-    expected = (w1 / w1.max() - w2 / w2.max()).abs()
-    assert np.allclose(nodes['WDC-VE'].reindex(expected.index), expected)
-
-
-@pytest.mark.parametrize('metric', [m for m in NODE_METRICS if not m.startswith('STC')])
-def test_wdc_prc_metrics_run(metric):
-    s1 = _scores([0.01, 1e-6, 1e-20, 0.3], [0.3, 0.6, 0.5, 0.1])
-    s2 = _scores([0.01, 0.2, 1e-3, 0.04], [-0.3, 0.1, 0.5, 0.2])
-    ctx = pd.DataFrame(columns=list('abcd'))
-    nodes = compute_diff_nodes(s1, s2, ctx, ctx, metric)
-    assert list(nodes.columns) == [metric]
-    assert nodes[metric].between(0, 1).all()
-
-
 @pytest.mark.parametrize('test_type', ['parametric', 'nonparametric'])
 def test_stc_scores(test_type):
     ctx1, meta = _context(1)
@@ -211,13 +194,9 @@ def test_stc_scores(test_type):
     assert np.allclose(stc['STC-P'], 1 - p)
     assert np.allclose(stc['STC-LP'], -np.log10(p))
     assert stc['STC-VE'].between(0, 1).all()
-    assert stc['STC-RE'].between(0, 1.96 + 1e-9).all()
-    assert np.allclose(stc['STC-LPxRE'], stc['STC-LP'] * stc['STC-RE'])
+    assert np.allclose(stc['STC-VE'], stc['test_E'] ** 2)
     assert np.allclose(stc['STC-LPxVE'], stc['STC-LP'] * stc['STC-VE'])
-    # within each test family the largest |effect| gets the maximal rescaled value
-    for _, fam in stc.groupby('test_type'):
-        if len(fam) > 1:
-            assert fam.loc[fam['test_E'].abs().idxmax(), 'STC-RE'] == pytest.approx(1.96, abs=1e-2)
+    assert not any(c.endswith('RE') for c in stc.columns)
     # the shifted continuous node is the most differential continuous node, with a positive effect
     # (Context 2 higher) under both tests
     cont = stc.loc[[f'c{i}' for i in range(5)]]
@@ -256,9 +235,34 @@ def test_stc_node_output_keeps_both_pvalues(metric_pvalue):
                       'raw-P': 0.05, 'adj-P': 0.1, 'raw-E': 0.1, 'n': 100})
     nodes = compute_diff_nodes(s, s, ctx1, ctx2, 'STC-LP', meta_file=meta, test_type='parametric', nan_value=NAN,
                                metric_pvalue=metric_pvalue)
-    assert list(nodes.columns) == ['STC-LP', 'raw-P', 'adj-P']
+    assert list(nodes.columns) == ['STC-LP', 'tested', 'raw-P', 'adj-P']
+    assert nodes['tested'].all()
     assert (nodes['adj-P'] >= nodes['raw-P']).all()
     assert np.allclose(nodes['STC-LP'], -np.log10(nodes[metric_pvalue]))
+
+
+def test_stc_flags_untested_nodes():
+    # n2 has a category with a single observation, so its chi-squared table against the context violates Cochran's
+    # rule: no p-value, scores as for p = 1, and flagged as untested in the node metrics and in the ranking
+    ctx1, meta = _context(1)
+    ctx2, _ = _context(2, shift=1.0)
+    for ctx in (ctx1, ctx2):
+        ctx['n2'] = np.r_[np.zeros(len(ctx) - 1), 1.0] if ctx is ctx1 else np.zeros(len(ctx))
+        ctx.loc[::2, 'n2'] = 2.0
+    meta = pd.concat([meta, pd.DataFrame({'label': ['n2'], 'type': ['nominal']})], ignore_index=True)
+    stc = stat_test_centrality(ctx1, ctx2, meta, test_type='parametric', nan_value=NAN)
+    assert not stc.loc['n2', 'tested'] and np.isnan(stc.loc['n2', 'raw-P'])
+    assert stc.loc['n2', 'STC-LP'] == 0
+    assert stc.drop(index='n2')['tested'].all()
+
+    pairs = [(a, b) for i, a in enumerate(ctx1.columns) for b in ctx1.columns[i + 1:]]
+    s = pd.DataFrame({'label1': [a for a, _ in pairs], 'label2': [b for _, b in pairs], 'test_type': 'pearson',
+                      'raw-P': 0.05, 'adj-P': 0.1, 'raw-E': 0.1, 'n': 100})
+    nodes = compute_diff_nodes(s, s, ctx1, ctx2, 'STC-LP', meta_file=meta, test_type='parametric', nan_value=NAN)
+    assert not nodes.loc['n2', 'tested']
+    ranking = compute_ranking(nodes, None, 'nodeRank', meta_file=meta)
+    assert dict(zip(ranking['node'], ranking['tested']))['n2'] == False
+    assert ranking.loc[ranking['node'] != 'n2', 'tested'].all()
 
 
 def test_stc_requires_meta_file():
@@ -272,22 +276,22 @@ def test_stc_requires_meta_file():
 def test_removed_node_metrics_raise(metric):
     s = _scores([0.1], [0.1])
     ctx = pd.DataFrame(columns=list('ab'))
-    with pytest.raises(ValueError, match='STC-LPxRE'):
+    with pytest.raises(ValueError, match='STC-LPxVE'):
         compute_diff_nodes(s, s, ctx, ctx, metric)
 
 
 # ---------------------------------------------------------------------------------------- ranking
 
 def test_productrank_hand_computed():
-    nodes_diff = pd.DataFrame({'WDC-P': [3.0, 2.0, 2.0, 1.0]}, index=list('abcd'))
+    nodes_diff = pd.DataFrame({'STC-P': [3.0, 2.0, 2.0, 1.0]}, index=list('abcd'))
     stats_ = pd.DataFrame({'edge-mean': [0.1, 0.4, 0.4], 'edge-median': [0.5, 0.2, 0.1]}, index=list('abd'))   # 'c' has no edges
-    pr = productrank(nodes_diff, 'WDC-P', stats_, statistic='edge-mean')
+    pr = productrank(nodes_diff, 'STC-P', stats_, statistic='edge-mean')
     # node ranks: a=1, b=c=2.5, d=4; edge ranks: b=d=1.5, a=3, c=4 (no edges -> last)
     assert pr['rank_node'].to_dict() == {'a': 1.0, 'b': 2.5, 'c': 2.5, 'd': 4.0}
     assert pr['rank_edge'].to_dict() == {'a': 3.0, 'b': 1.5, 'c': 4.0, 'd': 1.5}
     assert pr['score'].to_dict() == {'a': 3.0, 'b': 3.75, 'c': 10.0, 'd': 6.0}
     # median edge ranks: a=1, b=2, d=3, c=4 (no edges -> last)
-    pr = productrank(nodes_diff, 'WDC-P', stats_, statistic='edge-median')
+    pr = productrank(nodes_diff, 'STC-P', stats_, statistic='edge-median')
     assert pr['rank_edge'].to_dict() == {'a': 1.0, 'b': 2.0, 'c': 4.0, 'd': 3.0}
     assert pr['score'].to_dict() == {'a': 1.0, 'b': 5.0, 'c': 10.0, 'd': 12.0}
 
@@ -307,7 +311,7 @@ def test_edge_statistic_rankings(alg, expected):
     assert ranking['score'].is_monotonic_decreasing
     assert ranking['node'].iloc[0] == 'b'
     with pytest.raises(ValueError, match='edges_diff'):
-        compute_ranking(pd.DataFrame({'WDC-P': [1.0]}, index=['a']), None, alg)
+        compute_ranking(pd.DataFrame({'STC-P': [1.0]}, index=['a']), None, alg)
 
 
 def test_max_edge_rank_scores_strongest_incident_edge():
@@ -317,7 +321,7 @@ def test_max_edge_rank_scores_strongest_incident_edge():
     assert ranking['rank'].to_dict() == {'a': 1, 'b': 1, 'c': 3, 'd': 4}
     assert ranking['edge-max'].to_dict() == ranking['score'].to_dict()
     with pytest.raises(ValueError, match='edges_diff'):
-        compute_ranking(pd.DataFrame({'WDC-P': [1.0]}, index=['a']), None, 'MaxEdgeRank')
+        compute_ranking(pd.DataFrame({'STC-P': [1.0]}, index=['a']), None, 'MaxEdgeRank')
 
 
 def test_max_edge_rank_is_not_diluted_by_unchanged_edges():
@@ -337,17 +341,17 @@ def test_max_edge_rank_is_not_diluted_by_unchanged_edges():
 def test_productrank_ranking_is_ascending(alg, statistic):
     edges = _edges('diff-LP', s1=_scores([0.01, 1e-6, 1e-20, 0.3], [0.3, 0.6, 0.5, 0.1]),
                    s2=_scores([0.01, 0.2, 1e-3, 0.04], [-0.3, 0.1, 0.5, 0.2]))
-    nodes = pd.DataFrame({'WDC-P': [0.9, 0.1, 0.5, 0.0]}, index=list('abcd'))
+    nodes = pd.DataFrame({'STC-P': [0.9, 0.1, 0.5, 0.0]}, index=list('abcd'))
     ranking = compute_ranking(nodes, edges, alg)
     assert ranking['rank'].iloc[0] == 1
     assert ranking['score'].is_monotonic_increasing
-    assert {'rank_node', 'rank_edge', 'WDC-P', statistic} <= set(ranking.columns)
+    assert {'rank_node', 'rank_edge', 'STC-P', statistic} <= set(ranking.columns)
     with pytest.raises(ValueError, match='nodes_diff'):
         compute_ranking(None, edges, alg)
 
 
 def test_median_product_rank_uses_median_edge_rank():
-    nodes = pd.DataFrame({'WDC-P': [0.1, 0.2, 0.3, 0.4]}, index=list('abcd'))
+    nodes = pd.DataFrame({'STC-P': [0.1, 0.2, 0.3, 0.4]}, index=list('abcd'))
     mean = compute_ranking(nodes, _STAT_EDGES, 'MeanProductRank').set_index('node')['rank_edge']
     median = compute_ranking(nodes, _STAT_EDGES, 'MedianProductRank').set_index('node')['rank_edge']
     # edge ranks follow the MeanEdgeRank / MedianEdgeRank scores (descending, ties averaged)
@@ -360,13 +364,13 @@ def test_median_product_rank_uses_median_edge_rank():
 
 
 @pytest.mark.parametrize('alg, rank_edge, score', [
-    # node ranks (descending WDC-P): d=1, c=2, b=3, a=4; score = min + max / (n + 1) with n = 4
+    # node ranks (descending STC-P): d=1, c=2, b=3, a=4; score = min + max / (n + 1) with n = 4
     ('MeanMinRank', {'a': 2, 'b': 1, 'c': 3, 'd': 4}, {'a': 2.8, 'b': 1.6, 'c': 2.6, 'd': 1.8}),
     ('MedianMinRank', {'a': 3, 'b': 1, 'c': 2, 'd': 3}, {'a': 3.8, 'b': 1.6, 'c': 2.4, 'd': 1.6}),
     ('MaxMinRank', {'a': 1, 'b': 1, 'c': 3, 'd': 4}, {'a': 1.8, 'b': 1.6, 'c': 2.6, 'd': 1.8}),
 ])
 def test_min_rank_takes_the_better_of_node_and_edge_rank(alg, rank_edge, score):
-    nodes = pd.DataFrame({'WDC-P': [0.1, 0.2, 0.3, 0.4]}, index=list('abcd'))
+    nodes = pd.DataFrame({'STC-P': [0.1, 0.2, 0.3, 0.4]}, index=list('abcd'))
     ranking = compute_ranking(nodes, _STAT_EDGES, alg).set_index('node')
     assert ranking['rank_node'].to_dict() == {'a': 4, 'b': 3, 'c': 2, 'd': 1}
     assert ranking['rank_edge'].to_dict() == rank_edge      # ties share the best rank of the tie
@@ -385,35 +389,6 @@ def test_min_rank_finds_nodes_that_stand_out_in_either_score():
     assert set(top[top <= 3].index) == {'s', 'e', 'f'}
     product = compute_ranking(nodes, edges, 'MaxProductRank').set_index('node')['rank']
     assert product['f'] > 2                                   # the product needs both: 'f' is weak in the node metric
-
-
-@pytest.mark.parametrize('metric, rescaling', [
-    ('diff-P', None), ('diff-LP', None), ('diff-RE', 'RE'), ('diff-LPxRE', 'RE'),
-    ('sum-LP-RE', 'RE'), ('diff-VE', 'VE'), ('diff-LPxVE', 'VE'), ('sum-LP-VE', 'VE'), ('diff-Z', None),
-    ('STC-P', None), ('WDC-LP', None), ('PRC-RE', 'RE'), ('STC-LPxRE', 'RE'), ('WDC-VE', 'VE'), ('STC-LPxVE', 'VE'),
-])
-def test_effect_rescaling(metric, rescaling):
-    assert effect_rescaling(metric) == rescaling
-
-
-@pytest.mark.parametrize('node_metric, edge_metric, allowed', [
-    ('STC-LPxRE', 'diff-LPxRE', True), ('STC-VE', 'sum-LP-VE', True), ('STC-P', 'diff-LPxVE', True),
-    ('WDC-RE', 'diff-LP', True), ('STC-LPxRE', 'diff-LPxVE', False), ('PRC-VE', 'sum-LP-RE', False),
-    ('STC-LPxRE', 'diff-Z', True), ('STC-VE', 'diff-Z', True),
-])
-def test_rescaling_consistency_for_combined_algorithms(node_metric, edge_metric, allowed):
-    edges = _edges(edge_metric)
-    nodes = pd.DataFrame({node_metric: [0.9, 0.1, 0.5]}, index=list('abc'))
-    for alg in ('PageRank+', 'MeanProductRank', 'MedianProductRank', 'MaxProductRank', 'MeanMinRank', 'MedianMinRank',
-                'MaxMinRank'):
-        if allowed:
-            compute_ranking(nodes, edges, alg)
-        else:
-            with pytest.raises(ValueError, match='rescaling'):
-                compute_ranking(nodes, edges, alg)
-    # algorithms using only one of the two metrics are not restricted
-    compute_ranking(nodes, edges, 'nodeRank')
-    compute_ranking(nodes, edges, 'PageRank')
 
 
 def test_invalid_ranking_alg_raises():
@@ -447,12 +422,7 @@ def test_all_metric_and_algorithm_combinations(network, all_nodes, edge_metric):
     _, _, meta, s1, s2 = network
     edges, stats_ = modina.compute_diff_edges(s1, s2, edge_metric)
     for node_metric, nodes in all_nodes.items():
-        mixed = {effect_rescaling(node_metric), effect_rescaling(edge_metric)} == {'RE', 'VE'}
         for alg in RANKING_ALGORITHMS:
-            if mixed and all(ALG_REQUIRES[alg]):
-                with pytest.raises(ValueError, match='rescaling'):
-                    compute_ranking(nodes, edges, alg, meta_file=meta, edge_node_stats=stats_)
-                continue
             ranking = compute_ranking(nodes, edges, alg, meta_file=meta, edge_node_stats=stats_)
             assert ranking['rank'].min() == 1
             assert ranking['node'].is_unique
@@ -466,19 +436,32 @@ def test_diffnet_analysis_validates_before_computing():
         modina.diffnet_analysis(ctx1, ctx1, meta, edge_metric='int-IS-E', node_metric='STC-P')
 
 
-def test_diffnet_analysis_rejects_mixed_rescaling_before_computing():
+def test_diffnet_analysis_rejects_re_metrics_before_computing():
     ctx1, meta = _context(1)
-    with pytest.raises(ValueError, match='rescaling'):
+    with pytest.raises(ValueError, match='Invalid node metric'):
         modina.diffnet_analysis(ctx1, ctx1, meta, edge_metric='diff-LPxVE', node_metric='STC-LPxRE', ranking_alg='PageRank+')
+    with pytest.raises(ValueError, match='Invalid edge metric'):
+        modina.diffnet_analysis(ctx1, ctx1, meta, edge_metric='diff-LPxRE', node_metric='STC-LPxVE', ranking_alg='PageRank+')
+
+
+def test_filter_on_variance_explained_effect():
+    # filter_metric 'transformed-E' keeps the edges with the largest |VE| = r² (sign kept), per network
+    s = _scores([0.5, 0.5, 0.5, 0.5], [0.1, -0.7, 0.4, 0.2])
+    ctx = pd.DataFrame(columns=list('abcd'))
+    kept, _ = modina.filter_single(s, ctx, filter_method='density', filter_param=2 / 6, filter_metric='transformed-E')
+    assert set(zip(kept['label1'], kept['label2'])) == {('a', 'c'), ('b', 'c')}
+    assert np.allclose(kept['transformed-E'], [-0.49, 0.16])
+    with pytest.raises(ValueError, match='transformed-E'):
+        modina.filter_single(s, ctx, filter_method='density', filter_param=0.5, filter_metric='rescaled-E')
 
 
 def test_diffnet_analysis_records_config():
     ctx1, meta = _context(1)
     ctx2, _ = _context(2, shift=1.0)
     ranking, _, nodes, config = modina.diffnet_analysis(
-        ctx1, ctx2, meta, edge_metric='diff-LPxRE', node_metric='STC-LPxRE',
+        ctx1, ctx2, meta, edge_metric='diff-LPxVE', node_metric='STC-LPxVE',
         ranking_alg='MeanProductRank', nan_value=NAN)
-    assert config['edge_metric'] == 'diff-LPxRE' and config['node_metric'] == 'STC-LPxRE'
+    assert config['edge_metric'] == 'diff-LPxVE' and config['node_metric'] == 'STC-LPxVE'
     assert 'lp_cap' not in config
-    assert list(nodes.columns) == ['STC-LPxRE', 'raw-P', 'adj-P']
+    assert list(nodes.columns) == ['STC-LPxVE', 'tested', 'raw-P', 'adj-P']
     assert ranking['rank'].iloc[0] == 1

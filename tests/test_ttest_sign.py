@@ -65,7 +65,7 @@ def test_parametric_and_nonparametric_agree_in_direction():
 
 def test_between_context_difference_keeps_direction():
     """A consistent sign flip does NOT cancel in a between-context difference -- it flips the
-    difference too. This is what silently reversed the signed effect sizes (rescaled-E, RE / VE scores)."""
+    difference too. This is what silently reversed the signed effect sizes (transformed-E, VE scores)."""
     strong = _two_variable_context(2.0, seed=1)   # strong positive association
     weak = _two_variable_context(0.2, seed=2)     # weak positive association
     e_strong, _ = _raw_e(strong, "parametric")
