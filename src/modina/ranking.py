@@ -5,7 +5,7 @@ import os
 from typing import Tuple, Optional
 
 from modina.metrics import (EDGE_METRICS, NODE_METRICS, ALG_REQUIRES, ALG_EDGE_STATISTIC, ASCENDING_ALGORITHMS, MIN_RANK_ALGORITHMS,
-                            check_ranking_alg, check_rescaling_consistency)
+                            check_ranking_alg)
 
 
 # Compute ranking
@@ -26,9 +26,7 @@ def compute_ranking(nodes_diff: Optional[pd.DataFrame | pd.Series], edges_diff: 
     both. 'MeanMinRank' / 'MedianMinRank' / 'MaxMinRank' rank nodes by the better (smaller) of the same two ranks, so
     a node stands out when it does so in either: by its node metric (e.g. a mean shift) or by its edges (an
     association change). The scores of both families are better when lower, while 'rank' is 1 for the top node for
-    every algorithm. Algorithms combining node and edge metrics ('PageRank+' and the ProductRank and MinRank
-    algorithms) require both to use the same effect-size rescaling (RE or VE); P- and LP-based metrics can be
-    combined with either.
+    every algorithm.
 
     :param nodes_diff: Differential node scores.
     :param edges_diff: Differential edge scores.
@@ -41,7 +39,8 @@ def compute_ranking(nodes_diff: Optional[pd.DataFrame | pd.Series], edges_diff: 
                              edge rather than teleporting (for 'PageRank+', to a node drawn proportional to its node
                              metric). Must be in [0, 1); 0 reduces 'PageRank+' to the node-metric ranking. Ignored by
                              the other algorithms. Defaults to 0.85.
-    :return: A DataFrame containing the ranking, enriched with the node-metric value and per-node edge statistics.
+    :return: A DataFrame containing the ranking, enriched with the node-metric value, whether the node could be tested
+             ('tested', for STC node metrics) and per-node edge statistics.
     """
     check_ranking_alg(ranking_alg)
     check_pagerank_damping(pagerank_damping)
@@ -53,8 +52,6 @@ def compute_ranking(nodes_diff: Optional[pd.DataFrame | pd.Series], edges_diff: 
     if (needs_edges and edges_diff is None) or (needs_nodes and nodes_diff is None):
         required = [name for name, needed in (('nodes_diff', needs_nodes), ('edges_diff', needs_edges)) if needed]
         raise ValueError(f"To compute '{ranking_alg}', please provide {' and '.join(repr(r) for r in required)}.")
-    if needs_edges and needs_nodes:
-        check_rescaling_consistency(node_metric, edge_metric)
 
     # Per-node statistics over the incident edges (used by the edge-statistic algorithms and to enrich the output)
     if edge_metric is not None and edge_node_stats is None:
@@ -108,6 +105,10 @@ def compute_ranking(nodes_diff: Optional[pd.DataFrame | pd.Series], edges_diff: 
     # Enrich the node-indexed ranking with the node-metric value and per-node edge statistics.
     if node_metric is not None:
         ranking_df[node_metric] = ranking_df['node'].map(nodes_diff[node_metric])
+        # STC: nodes whose test gave no p-value keep their rank but are flagged, as a score of p = 1 is not
+        # evidence of no difference
+        if isinstance(nodes_diff, pd.DataFrame) and 'tested' in nodes_diff.columns:
+            ranking_df['tested'] = ranking_df['node'].map(nodes_diff['tested'])
 
     if edge_metric is not None:
         ranking_df = ranking_df.merge(edge_node_stats, how='left', left_on='node', right_index=True)

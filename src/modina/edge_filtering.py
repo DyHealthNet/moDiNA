@@ -1,4 +1,4 @@
-from modina.statistics_utils import probit_rescaling, reconcile_flagged_variables
+from modina.statistics_utils import _r2_transform, effect_size_to_r2, reconcile_flagged_variables
 
 import logging
 import math
@@ -40,17 +40,17 @@ def _edge_keep_mask(scores: pd.DataFrame, filter_metric: str, n_target: int) -> 
     """
     Compute a boolean 'keep' mask for a single network that retains the n_target strongest
     edges according to filter_metric. For 'raw-P' (unadjusted) and 'adj-P' (adjusted) the smallest p-values are kept; for
-    'rescaled-E' the largest absolute effect sizes are kept. Ties at the threshold are kept,
+    'transformed-E' (variance-explained effect size, VE) the largest absolute effect sizes are kept. Ties at the threshold are kept,
     so the mask may retain slightly more than n_target edges.
     """
     if filter_metric in ('raw-P', 'adj-P'):
         threshold = scores[filter_metric].sort_values(ascending=True).iloc[n_target - 1]
         return scores[filter_metric] <= threshold
-    elif filter_metric == 'rescaled-E':
+    elif filter_metric == 'transformed-E':
         threshold = np.abs(scores[filter_metric]).sort_values(ascending=False).iloc[n_target - 1]
         return np.abs(scores[filter_metric]) >= threshold
     else:
-        raise ValueError(f"Invalid filter metric '{filter_metric}'. Choose from: 'raw-P', 'adj-P' or 'rescaled-E'.")
+        raise ValueError(f"Invalid filter metric '{filter_metric}'. Choose from: 'raw-P', 'adj-P' or 'transformed-E'.")
 
 
 # Edge filtering (two context-specific networks)
@@ -67,7 +67,7 @@ def filter(scores1: pd.DataFrame, scores2: pd.DataFrame, context1: pd.DataFrame,
     :param context2: The second context for the differential network analysis.
     :param filter_method: Method used for filtering. Defaults to None.
     :param filter_param: Parameter for the specified filtering method. Defaults to 0.0.
-    :param filter_metric: Edge metric used for filtering. Options include 'raw-P' (unadjusted p-value), 'adj-P' (adjusted p-value) and 'rescaled-E'. Defaults to None.
+    :param filter_metric: Edge metric used for filtering. Options include 'raw-P' (unadjusted p-value), 'adj-P' (adjusted p-value) and 'transformed-E' (variance-explained effect size). Defaults to None.
     :param filter_rule: Rule to integrate the networks during filtering. Defaults to None.
     :param path: Optional path to save the filtered scores and context data as CSV files. Defaults to None.
     :return: A tuple containing the filtered scores and context data.
@@ -93,9 +93,9 @@ def filter(scores1: pd.DataFrame, scores2: pd.DataFrame, context1: pd.DataFrame,
     if filter_param is None:
         raise ValueError("Please provide a 'filter_param'.")
 
-    # Rescaling
-    if filter_metric == 'rescaled-E':
-        scores1, scores2 = probit_rescaling(scores1=scores1, scores2=scores2, metric='rescaled-E')
+    # Variance-explained effect size (per context, from raw-E)
+    if filter_metric == 'transformed-E':
+        scores1, scores2 = effect_size_to_r2(scores1, scores2, metric='transformed-E')
 
     # Compute number of edges to retain according to the specified method
     n_nodes = context1.shape[1]
@@ -133,7 +133,7 @@ def filter(scores1: pd.DataFrame, scores2: pd.DataFrame, context1: pd.DataFrame,
             'raw-P': 1.0,
             'adj-P': 1.0,
             'raw-E': 0.0,
-            'rescaled-E': 0.0,
+            'transformed-E': 0.0,
             'log-P': 0.0,
             'inv-P': 0.0
         }
@@ -194,7 +194,7 @@ def filter_single(scores: pd.DataFrame, context: pd.DataFrame,
     :param context: Observed data of the context (rows: samples, columns: variables).
     :param filter_method: Method used for filtering ('degree' or 'density'). Defaults to None.
     :param filter_param: Parameter for the specified filtering method. Defaults to 0.0.
-    :param filter_metric: Edge metric used for filtering. Options are 'raw-P' (unadjusted p-value), 'adj-P' (adjusted p-value) and 'rescaled-E'. Defaults to None.
+    :param filter_metric: Edge metric used for filtering. Options are 'raw-P' (unadjusted p-value), 'adj-P' (adjusted p-value) and 'transformed-E' (variance-explained effect size). Defaults to None.
     :param path: Optional path to save the filtered scores and context data as CSV files. Defaults to None.
     :return: A tuple (scores_filtered, context_filtered) with the filtered scores and context data.
     """
@@ -207,12 +207,10 @@ def filter_single(scores: pd.DataFrame, context: pd.DataFrame,
     if filter_param is None:
         raise ValueError("Please provide a 'filter_param'.")
 
-    # 'rescaled-E' is produced by a joint probit rescaling over both contexts and cannot be
-    # derived from a single network. Require it to be already present in the scores.
-    if filter_metric == 'rescaled-E' and 'rescaled-E' not in scores.columns:
-        raise ValueError("Filtering a single network on 'rescaled-E' requires the 'rescaled-E' column to "
-                         "already be present, as it is computed by a joint rescaling over both contexts. "
-                         "Please filter on 'raw-P' or 'adj-P' instead, or provide already-rescaled scores.")
+    # The variance-explained effect size is computed per network, so a single network can be filtered on it.
+    if filter_metric == 'transformed-E':
+        scores = scores.copy()
+        scores['transformed-E'] = _r2_transform(scores['raw-E'], scores['test_type'])
 
     n_nodes = context.shape[1]
     n_edges_before = scores.shape[0]

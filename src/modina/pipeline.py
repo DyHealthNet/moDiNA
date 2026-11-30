@@ -2,7 +2,7 @@ from modina.context_net_inference import compute_context_scores
 from modina.diff_net_construction import compute_diff_network
 from modina.edge_filtering import filter, filter_differential
 from modina.ranking import compute_ranking, check_pagerank_damping
-from modina.metrics import check_edge_metric, check_node_metric, check_ranking_alg, check_rescaling_consistency, check_metric_pvalue
+from modina.metrics import check_edge_metric, check_node_metric, check_ranking_alg, check_metric_pvalue
 
 import json
 import logging
@@ -29,7 +29,7 @@ def diffnet_analysis(context1: pd.DataFrame, context2: pd.DataFrame, meta_file: 
     :param nan_value: Numerical value used for NaN values in the context data. If None, an error will be raised if such values are present. Defaults to None.
     :param correction: Correction method for multiple testing. Defaults to 'bh'.
     :param correction_scope: Scope of the multiple-testing correction. 'global' pools all edges (and all nodes for STC) into one family; 'local' corrects separately within each statistical test type and, for STC, within each test type used to compare nodes across contexts (chi-squared for nominal/binary nodes, Mann-Whitney U for ordinal nodes, and t-test or Mann-Whitney U for continuous nodes). Defaults to 'global'.
-    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxRE, LPxVE, Z) of the edge and node metrics are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are always stored in the score tables, so the adjusted p-values stay available with 'raw-P'. For STC it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to 'adj-P'.
+    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxVE, Z) of the edge and node metrics are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are always stored in the score tables, so the adjusted p-values stay available with 'raw-P'. For STC it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to 'adj-P'.
     :param num_workers: Number of workers for parallel processing. Defaults to 1.
     :param n_min_valid: Minimum number of samples (after pairwise removal of missing values) a pairwise association test must be based on. Edges below this in either context are removed from both. Defaults to 10.
     :param filter_method: Method used for filtering. Defaults to None.
@@ -37,8 +37,8 @@ def diffnet_analysis(context1: pd.DataFrame, context2: pd.DataFrame, meta_file: 
     :param filter_metric: Edge metric used for filtering. Only used when filter_target is 'context-specific'. Defaults to None.
     :param filter_rule: Rule to integrate the networks during filtering. Only used when filter_target is 'context-specific'. Defaults to None.
     :param filter_target: Which network to filter. None (default) performs no filtering. 'context-specific' filters the two context networks before building the differential network (using filter_metric and filter_rule); 'differential' filters the differential network on the computed edge_metric (filter_metric and filter_rule are ignored). When filter_target is not None, filter_method must be provided.
-    :param edge_metric: Edge metric used to construct the differential network: 'diff-<score>' with score P, LP, RE, VE, LPxRE or LPxVE, or 'sum-LP-VE' / 'sum-LP-RE'.
-    :param node_metric: Node metric used to construct the differential network: '<family>-<score>' with family WDC, PRC or STC and the same scores as for edge metrics.
+    :param edge_metric: Edge metric used to construct the differential network: 'diff-<score>' with score P, LP, VE or LPxVE, 'sum-LP-VE', or 'diff-Z'.
+    :param node_metric: Node metric used to construct the differential network: 'STC-<score>' (statistical test centrality) with score P, LP, VE or LPxVE.
     :param ranking_alg: Ranking algorithm to compute. Options are 'PageRank+', 'PageRank', 'MeanEdgeRank', 'MedianEdgeRank', 'MaxEdgeRank', 'nodeRank', 'MeanProductRank', 'MedianProductRank', 'MaxProductRank', 'MeanMinRank', 'MedianMinRank' and 'MaxMinRank'. Defaults to 'PageRank+'.
     :param pagerank_damping: Damping factor (alpha) of 'PageRank+' and 'PageRank', in [0, 1). Ignored by the other ranking algorithms. Defaults to 0.85.
     :param name1: Name of Context 1. Used for saving files. Defaults to 'context1'.
@@ -55,7 +55,6 @@ def diffnet_analysis(context1: pd.DataFrame, context2: pd.DataFrame, meta_file: 
     check_ranking_alg(ranking_alg)
     check_pagerank_damping(pagerank_damping)
     check_metric_pvalue(metric_pvalue)
-    check_rescaling_consistency(node_metric, edge_metric, ranking_alg)
 
     if project_path is not None:
         os.makedirs(project_path, exist_ok=True)

@@ -1,8 +1,8 @@
-from modina.statistics_utils import (_df_to_numpy, _separate_types, _neglog10_p, _probit_magnitude, _signed_z,
+from modina.statistics_utils import (_df_to_numpy, _separate_types, _neglog10_p, _signed_z,
                                      _pvalues, add_score_columns, fdr_correction, reconcile_flagged_variables,
                                      check_correction_scope)
 from modina.context_net_inference import _order_categories, TEST_EFFECT_SIZES
-from modina.metrics import (EDGE_METRICS, metric_score, check_edge_metric, check_node_metric, check_metric_pvalue)
+from modina.metrics import (EDGE_METRICS, check_edge_metric, check_node_metric, check_metric_pvalue)
 
 import os
 from typing import Optional, Tuple
@@ -39,7 +39,7 @@ def compute_diff_network(scores1: pd.DataFrame, scores2: pd.DataFrame, context1:
     :param meta_file: Meta file containing the node types. Only needed for the STC node metrics. Defaults to None.
     :param test_type: Test type to use for continuous nodes in the STC node metrics. Defaults to 'nonparametric'.
     :param nan_value: Numerical value used for NaN values in the context data. If None, an error will be raised if such values are present. Defaults to None.
-    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxRE, LPxVE, Z) of the edge and node metrics are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are kept in the output. Defaults to 'adj-P'.
+    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxVE, Z) of the edge and node metrics are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are kept in the output. Defaults to 'adj-P'.
     :return: A tuple (edges_diff, nodes_diff, edge_node_stats) containing the computed differential edges,
              differential nodes, and per-node statistics over incident edges (None if no edge_metric).
     """
@@ -103,63 +103,6 @@ def compute_diff_network(scores1: pd.DataFrame, scores2: pd.DataFrame, context1:
             raise ValueError(f"Invalid format {format}. Choose from 'csv' or 'graphml'.")
 
     return edges_diff, nodes_diff, edge_node_stats
-
-
-# Per-node weighted degree in one context: sum of |score| over the incident edges
-def _weighted_degree(scores, col, nodes):
-    w = scores[col].abs().to_numpy(dtype=float)
-    long = pd.DataFrame({'node': np.concatenate([scores['label1'].to_numpy(), scores['label2'].to_numpy()]),
-                         'w': np.concatenate([w, w])})
-    return long.groupby('node')['w'].sum().reindex(nodes, fill_value=0.0)
-
-
-# Calculate differential weighted degree centralities (WDC-<score>)
-def degree_centrality(nodes_diff, scores1, scores2, metric='WDC-P', metric_pvalue='adj-P'):
-    if not metric.startswith('WDC-'):
-        raise ValueError(f"Invalid metric '{metric}' for weighted degree centrality.")
-    score = metric_score(metric)
-    scores1, scores2 = add_score_columns(scores1, scores2, metric_pvalue=metric_pvalue)
-
-    nodes_diff = nodes_diff.copy()
-    degree1 = _weighted_degree(scores1, score, nodes_diff.index)
-    degree2 = _weighted_degree(scores2, score, nodes_diff.index)
-
-    # Normalize by max
-    max1 = degree1.max() if len(degree1) and degree1.max() > 0 else 1.0
-    max2 = degree2.max() if len(degree2) and degree2.max() > 0 else 1.0
-
-    # Absolute difference
-    nodes_diff[metric] = (degree1 / max1 - degree2 / max2).abs()
-
-    return nodes_diff
-
-
-# Compute differential PageRank centrality (PRC-<score>)
-def pagerank_centrality(nodes_diff, scores1, scores2, metric='PRC-P', metric_pvalue='adj-P'):
-    if not metric.startswith('PRC-'):
-        raise ValueError(f"Invalid metric '{metric}' for PageRank centrality.")
-    score = metric_score(metric)
-    scores1, scores2 = add_score_columns(scores1, scores2, metric_pvalue=metric_pvalue)
-
-    # Edge weight = |score| (PageRank requires non-negative weights; higher = stronger)
-    scores1['weight'] = scores1[score].abs()
-    scores2['weight'] = scores2[score].abs()
-
-    # Create network and apply pagerank algorithm
-    network1 = nx.from_pandas_edgelist(scores1, 'label1', 'label2', 'weight')
-    network2 = nx.from_pandas_edgelist(scores2, 'label1', 'label2', 'weight')
-    ranking1 = nx.pagerank(network1)
-    ranking2 = nx.pagerank(network2)
-
-    # Normalize by max
-    max1 = max(ranking1.values(), default=0.0) or 1.0
-    max2 = max(ranking2.values(), default=0.0) or 1.0
-
-    nodes_diff[metric] = nodes_diff.index.map(
-        lambda node: abs((ranking1.get(node, 0) / max1) - (ranking2.get(node, 0) / max2))
-    )
-
-    return nodes_diff
 
 
 # Statistical test centrality (STC-<score>): test for each node whether its distribution differs between
@@ -300,26 +243,27 @@ def stat_test_centrality(context1, context2, meta_file, test_type='nonparametric
     # In case a test failed and returned NaN, set the effect size to 0.0 (the p-value is set to 1.0 for the scores below)
     nodes_diff['test_E'] = nodes_diff['test_E'].fillna(0.0)
 
+    # Flag the nodes whose test gave no p-value (e.g. a chi-squared table violating Cochran's rule, or too few
+    # observations). Their scores below are those of p = 1, which is not the same as no difference: 'tested' lets
+    # the output distinguish them.
+    nodes_diff['tested'] = nodes_diff['raw-P'].notna()
+    untested = nodes_diff.index[~nodes_diff['tested']].tolist()
+    if untested:
+        logging.warning(f'{len(untested)} node(s) could not be tested between the contexts (no valid p-value, e.g. a '
+                        f'chi-squared table violating Cochran\'s rule) and are flagged with tested = False: {untested}')
+
     # Node scores, analogous to the per-context edge scores (see statistics_utils.add_score_columns), from the
     # p-value chosen by metric_pvalue. Untested nodes get p = 1.0, i.e. no evidence of a difference.
     # The sign of the effect only encodes which context is higher, so the absolute effect is used.
     p = nodes_diff[metric_pvalue].fillna(1.0).to_numpy(dtype=float)
     abs_e = nodes_diff['test_E'].abs().to_numpy(dtype=float)
     lp = _neglog10_p(p)
-    # RE: rank-based probit rescaling of |effect| within each test family (as for edges per test type)
-    re = np.zeros(len(nodes_diff))
-    tests = nodes_diff['test_type'].to_numpy()
-    for test in pd.unique(tests[pd.notna(tests)]):
-        idx = tests == test
-        re[idx] = _probit_magnitude(abs_e[idx])
     # VE: Cramér's V, rank-biserial and point-biserial correlations are all r-like -> r²
     ve = abs_e ** 2
 
     nodes_diff['STC-P'] = 1.0 - p
     nodes_diff['STC-LP'] = lp
-    nodes_diff['STC-RE'] = re
     nodes_diff['STC-VE'] = ve
-    nodes_diff['STC-LPxRE'] = lp * re
     nodes_diff['STC-LPxVE'] = lp * ve
 
     return nodes_diff
@@ -333,8 +277,8 @@ def compute_diff_edges(scores1: pd.DataFrame, scores2: pd.DataFrame, edge_metric
     Compute differential edge scores based on the specified edge metric.
 
     Every edge metric is built from per-context scores (see statistics_utils.add_score_columns):
-    'diff-<score>' is the absolute between-context difference of one score (P, LP, RE, VE, LPxRE
-    or LPxVE), and 'sum-LP-VE' / 'sum-LP-RE' add up the absolute differences of LP and VE / RE.
+    'diff-<score>' is the absolute between-context difference of one score (P, LP, VE or LPxVE), and
+    'sum-LP-VE' adds up the absolute differences of LP and VE.
     'diff-Z' is the change of the standardised effect size z / sqrt(n) in units of its standard error
     (see _diff_z); it needs the per-edge sample size column 'n' in both score tables.
 
@@ -344,7 +288,7 @@ def compute_diff_edges(scores1: pd.DataFrame, scores2: pd.DataFrame, edge_metric
     :param path: Optional path to save the differential edge scores as a CSV file. Defaults to None.
     :param name1: Name of Context 1, used to label the per-context ``raw-P``/``adj-P``/``raw-E`` columns. Defaults to 'context1'.
     :param name2: Name of Context 2, used to label the per-context ``raw-P``/``adj-P``/``raw-E`` columns. Defaults to 'context2'.
-    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxRE, LPxVE, Z) are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are kept in the output. Defaults to 'adj-P'.
+    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxVE, Z) are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). Both are kept in the output. Defaults to 'adj-P'.
     :return: A tuple (edges_diff, edge_node_stats): the computed differential edge scores and a
              node-indexed DataFrame of per-node statistics over incident edges (see edge_node_statistics).
     """
@@ -457,27 +401,24 @@ def compute_diff_nodes(scores1: pd.DataFrame, scores2: pd.DataFrame, context1: p
     """
     Compute differential node scores based on the specified node metric.
 
-    Node metrics are '<family>-<score>' with family WDC (weighted degree centrality), PRC (PageRank
-    centrality) or STC (statistical test centrality) and score P, LP, RE, VE, LPxRE or LPxVE
-    (see statistics_utils.add_score_columns). WDC and PRC use the score as
-    edge weight in each context and take the absolute difference of the max-normalised
-    centralities; STC tests each node between the contexts and derives the score from the test's
-    p-value (adjusted or unadjusted, see metric_pvalue) and effect size.
+    Node metrics are 'STC-<score>' (statistical test centrality) with score P, LP, VE or LPxVE: each node is
+    tested between the contexts and the score is derived from the test's p-value (adjusted or unadjusted, see
+    metric_pvalue) and effect size, analogous to the per-context edge scores (see statistics_utils.add_score_columns).
 
     :param scores1: Statistical association scores of Context 1, rescaled and potentially filtered.
     :param scores2: Statistical association scores of Context 2, rescaled and potentially filtered.
     :param context1: Observed data of Context 1, potentially filtered.
     :param context2: Observed data of Context 2, potentially filtered.
     :param node_metric: Node metric to compute the differential node scores.
-    :param correction: Correction method for multiple testing. Only needed for the STC node metrics. Defaults to 'bh'.
-    :param meta_file: Meta file containing the node types. Only needed for the STC node metrics. Defaults to None.
-    :param test_type: Test type to compare continuous variables across contexts for the STC node metrics. Defaults to 'nonparametric'.
+    :param correction: Correction method for multiple testing across nodes. Defaults to 'bh'.
+    :param meta_file: Meta file containing the node types. Required. Defaults to None.
+    :param test_type: Test type to compare continuous variables across contexts. Defaults to 'nonparametric'.
     :param nan_value: Numerical value used for NaN values in the context data. If None, an error will be raised if such values are present. Defaults to None.
-    :param num_workers: Number of workers for parallel computation of STC. Only needed for the STC node metrics. Defaults to 1.
+    :param num_workers: Number of workers for parallel computation of STC. Defaults to 1.
     :param path: Optional path to save the differential node scores as a CSV file. Defaults to None.
     :param correction_scope: Scope of the multiple-testing correction for STC: 'global' (all nodes in one family) or 'local' (nodes corrected separately per test type used to compare them across contexts). Defaults to 'global'.
-    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxRE, LPxVE) are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted). For WDC/PRC this selects the edge p-value column, for STC the node test p-value (adjusted across nodes or not). Defaults to 'adj-P'.
-    :return: A DataFrame containing the computed differential node scores. For STC it also holds the unadjusted ('raw-P') and adjusted ('adj-P') p-value of the node test (NaN for nodes that could not be tested).
+    :param metric_pvalue: P-value the p-value based scores (P, LP, LPxVE) are computed from: 'adj-P' (multiple-testing adjusted) or 'raw-P' (unadjusted) node test p-value (adjusted across nodes or not). Defaults to 'adj-P'.
+    :return: A DataFrame containing the computed differential node scores. It also holds whether the node could be tested between the contexts ('tested'; False if the test gave no valid p-value, e.g. a chi-squared table violating Cochran's rule) and the unadjusted ('raw-P') and adjusted ('adj-P') p-value of the node test (NaN for nodes that could not be tested).
     """
     check_node_metric(node_metric)
     check_metric_pvalue(metric_pvalue)
@@ -495,32 +436,15 @@ def compute_diff_nodes(scores1: pd.DataFrame, scores2: pd.DataFrame, context1: p
     context1 = context1[context1.columns.intersection(vars)]
     context2 = context2[context2.columns.intersection(vars)]
 
-    # Prepare nodes_diff DataFrame
-    nodes = context1.columns
-    nodes_diff = pd.DataFrame(index=nodes)
-
-    family = node_metric.split('-', 1)[0]
-
     # Statistical test centrality (STC-<score>)
-    if family == 'STC':
-        if meta_file is None:
-            raise ValueError(f"To compute the '{node_metric}' node metric, please provide a 'meta_file' containing the node types.")
-        nodes_diff = stat_test_centrality(context1=context1, context2=context2, correction=correction, correction_scope=correction_scope, meta_file=meta_file, test_type=test_type, nan_value=nan_value, num_workers=num_workers,
-                                          metric_pvalue=metric_pvalue)
+    if meta_file is None:
+        raise ValueError(f"To compute the '{node_metric}' node metric, please provide a 'meta_file' containing the node types.")
+    nodes_diff = stat_test_centrality(context1=context1, context2=context2, correction=correction, correction_scope=correction_scope, meta_file=meta_file, test_type=test_type, nan_value=nan_value, num_workers=num_workers,
+                                      metric_pvalue=metric_pvalue)
 
-    # Weighted degree centrality (WDC-<score>)
-    elif family == 'WDC':
-        nodes_diff = degree_centrality(nodes_diff=nodes_diff, scores1=scores1, scores2=scores2, metric=node_metric,
-                                       metric_pvalue=metric_pvalue)
-
-    # PageRank centrality (PRC-<score>)
-    else:
-        nodes_diff = pagerank_centrality(nodes_diff=nodes_diff, scores1=scores1, scores2=scores2, metric=node_metric,
-                                         metric_pvalue=metric_pvalue)
-
-    # Extract only the relevant columns (eliminate intermediary columns used for computation). STC also keeps the
-    # unadjusted and adjusted p-value of the node test, whichever one the metric uses.
-    nodes_diff = nodes_diff[[node_metric, 'raw-P', 'adj-P']] if family == 'STC' else nodes_diff[[node_metric]]
+    # Extract only the relevant columns (eliminate intermediary columns used for computation): the metric, whether
+    # the node could be tested and the unadjusted and adjusted p-value of the node test, whichever one the metric uses.
+    nodes_diff = nodes_diff[[node_metric, 'tested', 'raw-P', 'adj-P']]
 
     if path is not None:
         nodes_diff.to_csv(path)

@@ -245,15 +245,15 @@ Differential Network Analysis Parameters (``diff_net_analysis.*``)
    * - ``diff_net_analysis.node_metric``
      - ``string``
      - ``'STC-P'``
-     - Node-level differential metric. Used when ``run_type = 'single'``. One of: ``WDC-<score>``, ``PRC-<score>`` or ``STC-<score>`` with score ``P``, ``LP``, ``RE``, ``VE``, ``LPxRE``, ``LPxVE`` (e.g. ``STC-P``), or ``None``.
+     - Node-level differential metric. Used when ``run_type = 'single'``. One of: ``STC-<score>`` with score ``P``, ``LP``, ``VE``, ``LPxVE`` (e.g. ``STC-P``), or ``None``.
    * - ``diff_net_analysis.edge_metric``
      - ``string``
-     - ``'diff-LPxRE'``
-     - Edge-level differential metric. Used when ``run_type = 'single'``. One of: ``diff-P``, ``diff-LP``, ``diff-RE``, ``diff-VE``, ``diff-LPxRE``, ``diff-LPxVE``, ``sum-LP-VE``, ``sum-LP-RE``, ``diff-Z``, or ``None``. See the score definitions in the Python package documentation.
+     - ``'diff-LPxVE'``
+     - Edge-level differential metric. Used when ``run_type = 'single'``. One of: ``diff-P``, ``diff-LP``, ``diff-VE``, ``diff-LPxVE``, ``sum-LP-VE``, ``diff-Z``, or ``None``. See the score definitions in the Python package documentation.
    * - ``diff_net_analysis.ranking_algorithm``
      - ``string``
      - ``'PageRank+'``
-     - Algorithm used to rank nodes and edges in the differential network. Used when ``run_type = 'single'``. One of: ``PageRank+``, ``PageRank``, ``MeanEdgeRank``, ``MedianEdgeRank``, ``MaxEdgeRank``, ``nodeRank``, ``MeanProductRank``, ``MedianProductRank``, ``MaxProductRank``, ``MeanMinRank``, ``MedianMinRank``, ``MaxMinRank``. Configurations combining a node and an edge metric (``PageRank+`` and the ProductRank and MinRank algorithms) are skipped with a warning if one metric uses the RE and the other the VE effect-size rescaling.
+     - Algorithm used to rank nodes and edges in the differential network. Used when ``run_type = 'single'``. One of: ``PageRank+``, ``PageRank``, ``MeanEdgeRank``, ``MedianEdgeRank``, ``MaxEdgeRank``, ``nodeRank``, ``MeanProductRank``, ``MedianProductRank``, ``MaxProductRank``, ``MeanMinRank``, ``MedianMinRank``, ``MaxMinRank``.
    * - ``diff_net_analysis.filter_method``
      - ``string``
      - ``''``
@@ -269,7 +269,7 @@ Differential Network Analysis Parameters (``diff_net_analysis.*``)
    * - ``diff_net_analysis.filter_metric``
      - ``string``
      - ``'raw-P'``
-     - Edge score used as the basis for filtering. One of: ``raw-P`` (unadjusted p-value), ``adj-P`` (adjusted p-value), ``rescaled-E``. Required when ``filter_method`` is set and ``filter_target`` is ``context-specific``.
+     - Edge score used as the basis for filtering. One of: ``raw-P`` (unadjusted p-value), ``adj-P`` (adjusted p-value), ``transformed-E`` (variance-explained effect size). Required when ``filter_method`` is set and ``filter_target`` is ``context-specific``.
    * - ``diff_net_analysis.filter_rule``
      - ``string``
      - ``'zero'``
@@ -293,7 +293,7 @@ Differential Network Analysis Parameters (``diff_net_analysis.*``)
    * - ``diff_net_analysis.metric_pvalue``
      - ``string``
      - ``'adj-P'``
-     - P-value the p-value based edge and node scores (P, LP, LPxRE, LPxVE, diff-Z) are computed from. One of: ``adj-P`` (adjusted), ``raw-P`` (unadjusted). Both stay in the score and edge files. For STC it selects the adjusted or unadjusted node test p-value; both are kept in the node metric files.
+     - P-value the p-value based edge and node scores (P, LP, LPxVE, diff-Z) are computed from. One of: ``adj-P`` (adjusted), ``raw-P`` (unadjusted). Both stay in the score and edge files. For STC it selects the adjusted or unadjusted node test p-value; both are kept in the node metric files.
 
 
 Usage 
