@@ -69,6 +69,9 @@ pip install -e .
 Based on an extensive benchmark analysis performed on simulated data, we recommend the following pipeline configuration:
 
 - Filtering: For reasonably small datasets, no filtering is required. For high-dimensional data, filtering can substantially reduce the runtime of moDiNA.
-- Edge Metric: *diff-LPxRE*
-- Node Metric: *STC-P*
-- Ranking Algorithm: *PageRank+*
+- Edge Metric: *diff-Z*. It compares the standardised association strengths of both contexts and accounts for the per-edge sample size, which makes it the most robust edge metric on both simulated and real-data (plasmode) backgrounds.
+- Node Metric: *STC-P* (the other STC variants perform almost identically).
+- Ranking Algorithm: *MaxMinRank*. A node is ranked highly if it stands out either in its node metric (e.g., a shift in abundance) or in its strongest differential edge (an association change), so a single strongly rewired edge is not diluted by the many unchanged edges of the node.
+- P-values: keep the default `metric_pvalue='adj-P'` (multiple-testing adjusted).
+
+The rankings are intended for exploratory prioritisation of variables, not as significance statements.
