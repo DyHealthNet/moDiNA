@@ -244,15 +244,18 @@ def filter_differential(edges_diff: pd.DataFrame, edge_metric: str,
                         path: Optional[str] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Filter the differential network by retaining the strongest edges according to the
-    already-computed edge metric. Because the differential network is a single graph, there is
-    no per-context integration ('filter_rule') and no p-value-vs-effect-size choice
-    ('filter_metric'): filtering always operates on the provided edge_metric.
+    already-computed edge metric ('degree' or 'density'), or the edges that are significant in the
+    permutation test ('permutation', see modina.permutation.permutation_test). Because the
+    differential network is a single graph, there is no per-context integration ('filter_rule') and
+    no p-value-vs-effect-size choice ('filter_metric').
 
     :param edges_diff: Differential edge scores with columns 'label1', 'label2', 'test_type' and
                        edge_metric.
     :param edge_metric: Name of the (absolute) differential edge-metric column to filter on.
-    :param filter_method: Method used for filtering ('degree' or 'density'). Defaults to None.
-    :param filter_param: Parameter for the specified filtering method. Defaults to 0.0.
+    :param filter_method: Method used for filtering ('degree', 'density' or 'permutation'). Defaults to None.
+    :param filter_param: Parameter for the specified filtering method: the mean degree, the density, or for
+                         'permutation' the family-wise error rate (edges with p_perm < filter_param are kept;
+                         requires the 'p_perm' column of permutation_test). Defaults to 0.0.
     :param path: Optional path to save the filtered edges and per-node statistics as CSV files. Defaults to None.
     :return: A tuple (edges_filtered, edge_node_stats) with the filtered differential edges and the
              per-node statistics recomputed over the retained edges.
@@ -268,17 +271,29 @@ def filter_differential(edges_diff: pd.DataFrame, edge_metric: str,
 
     n_nodes = pd.unique(edges_diff[['label1', 'label2']].values.ravel()).size
     n_edges_before = edges_diff.shape[0]
-    n_filtered_edges = min(_num_target_edges(filter_method, filter_param, n_nodes), n_edges_before)
 
-    logging.info(f"Filtering differential edges on '{edge_metric}' using method '{filter_method}' "
-                 f"with parameter {filter_param}.")
-    logging.info(f"Number of edges to retain after filtering: {n_filtered_edges}.")
+    if filter_method == 'permutation':
+        # Edges significant in the permutation test (family-wise error rate below filter_param)
+        if 'p_perm' not in edges_diff.columns:
+            raise ValueError("Filtering with filter_method='permutation' requires the 'p_perm' column of "
+                             "modina.permutation.permutation_test (in diffnet_analysis: n_permutations > 0).")
+        if not 0 < filter_param < 1:
+            raise ValueError("For 'permutation' filtering, 'filter_param' (the family-wise error rate) must be "
+                             "between 0 and 1.")
+        logging.info(f"Filtering differential edges by the permutation test (p_perm < {filter_param}).")
+        edges_filtered = edges_diff[edges_diff['p_perm'] < filter_param].sort_index().reset_index(drop=True)
+    else:
+        n_filtered_edges = min(_num_target_edges(filter_method, filter_param, n_nodes), n_edges_before)
 
-    # Keep the strongest edges by absolute edge metric (the column is already non-negative;
-    # abs() is defensive). Preserve the original edge order after selection.
-    order = edges_diff[edge_metric].abs().sort_values(ascending=False)
-    keep_idx = order.iloc[:n_filtered_edges].index
-    edges_filtered = edges_diff.loc[keep_idx].sort_index().reset_index(drop=True)
+        logging.info(f"Filtering differential edges on '{edge_metric}' using method '{filter_method}' "
+                     f"with parameter {filter_param}.")
+        logging.info(f"Number of edges to retain after filtering: {n_filtered_edges}.")
+
+        # Keep the strongest edges by absolute edge metric (the column is already non-negative;
+        # abs() is defensive). Preserve the original edge order after selection.
+        order = edges_diff[edge_metric].abs().sort_values(ascending=False)
+        keep_idx = order.iloc[:n_filtered_edges].index
+        edges_filtered = edges_diff.loc[keep_idx].sort_index().reset_index(drop=True)
 
     n_edges_after = edges_filtered.shape[0]
     logging.info(f'Reduced the number of differential edges from {n_edges_before} to {n_edges_after}.')
