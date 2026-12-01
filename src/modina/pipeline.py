@@ -3,7 +3,7 @@ from modina.diff_net_construction import compute_diff_network
 from modina.edge_filtering import filter, filter_differential
 from modina.ranking import compute_ranking, check_pagerank_damping
 from modina.metrics import check_edge_metric, check_node_metric, check_ranking_alg, check_metric_pvalue
-from modina.permutation import permutation_test
+from modina.permutation import permutation_test, supported_nodes
 
 import json
 import logging
@@ -181,12 +181,8 @@ def diffnet_analysis(context1: pd.DataFrame, context2: pd.DataFrame, meta_file: 
                               pagerank_damping=pagerank_damping)
     # Supported nodes: own difference significant (node test) or at least one edge significant in the permutation test
     if permutation is not None:
-        sig = permutation[permutation['significant']]
-        with_edge = set(sig['label1']) | set(sig['label2'])
-        node_sig = set()
-        if nodes_diff is not None and 'adj-P' in nodes_diff.columns:
-            node_sig = set(nodes_diff.index[nodes_diff['adj-P'] < alpha])
-        ranking['supported'] = ranking['node'].isin(with_edge | node_sig)
+        ranking['supported'] = supported_nodes(ranking['node'], edges_diff=permutation, nodes_diff=nodes_diff,
+                                               alpha=alpha).to_numpy()
         if ranking_path is not None:
             ranking.to_csv(ranking_path, index=False)
     logging.info('Done.')

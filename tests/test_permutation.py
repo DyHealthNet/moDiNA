@@ -6,7 +6,7 @@ import pytest
 
 import modina
 from modina.diff_net_construction import compute_diff_edges
-from modina.permutation import _permuted_labels, permutation_test
+from modina.permutation import _permuted_labels, permutation_null, permutation_pvalues, permutation_test, supported_nodes
 
 NAN = -99.0
 SETTINGS = dict(test_type='nonparametric', nan_value=NAN)
@@ -167,3 +167,38 @@ def test_filter_differential_permutation_requires_p_perm():
     edges = pd.DataFrame({'label1': ['a'], 'label2': ['b'], 'test_type': ['pearson'], 'diff-Z': [1.0]})
     with pytest.raises(ValueError, match='p_perm'):
         modina.filter_differential(edges, 'diff-Z', filter_method='permutation', filter_param=0.05)
+
+
+# ---------------------------------------------------------------------------------------- building blocks
+
+def test_permutation_null_chunks_combine_to_one_run():
+    # the pipeline splits the permutations into jobs: chunks of permutation numbers give the same maxima
+    c1, c2, meta = _contexts(n=40)
+    whole = permutation_null(c1, c2, meta, n_permutations=8, seed=7, **SETTINGS)
+    parts = pd.concat([permutation_null(c1, c2, meta, permutations=range(0, 3), seed=7, **SETTINGS),
+                       permutation_null(c1, c2, meta, permutations=range(3, 8), seed=7, **SETTINGS)],
+                      ignore_index=True)
+    pd.testing.assert_frame_equal(whole, parts)
+
+
+def test_permutation_null_records_every_edge_metric():
+    c1, c2, meta = _contexts(n=40)
+    both = permutation_null(c1, c2, meta, edge_metrics=['diff-Z', 'diff-LP'], n_permutations=4, seed=7, **SETTINGS)
+    single = permutation_null(c1, c2, meta, edge_metrics=['diff-Z'], n_permutations=4, seed=7, **SETTINGS)
+    assert list(both.columns) == ['permutation', 'diff-Z', 'diff-LP']
+    assert np.allclose(both['diff-Z'], single['diff-Z'])
+
+
+def test_permutation_pvalues_formula():
+    edges = pd.DataFrame({'label1': list('abc'), 'label2': list('bcd'), 'diff-Z': [3.0, 1.0, 0.1]})
+    out = permutation_pvalues(edges, 'diff-Z', null_max=[0.5, 1.0, 2.0, 4.0], alpha=0.5)
+    # 3.0: one maximum >= -> 2/5; 1.0: three -> 4/5; 0.1: four -> 5/5
+    assert np.allclose(out['p_perm'], [2 / 5, 4 / 5, 1.0])
+    assert out['significant'].tolist() == [True, False, False]
+
+
+def test_supported_nodes():
+    edges = pd.DataFrame({'label1': ['a', 'b'], 'label2': ['c', 'd'], 'significant': [True, False]})
+    nodes = pd.DataFrame({'adj-P': [0.01, 0.5, 0.5, 0.5, 0.2]}, index=list('bacde'))
+    s = supported_nodes(list('abcde'), edges_diff=edges, nodes_diff=nodes, alpha=0.05)
+    assert s.to_dict() == {'a': True, 'b': True, 'c': True, 'd': False, 'e': False}
