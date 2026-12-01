@@ -201,8 +201,8 @@ Parameters:
 - ``edge_metric``: Edge-level metric used to compute the differential network. Options are ``'diff-P'``, ``'diff-LP'``, ``'diff-VE'``, ``'diff-LPxVE'``, ``'sum-LP-VE'`` and ``'diff-Z'`` (see :ref:`diffnet`).
 - ``node_metric``: Node-level metric used to compute the differential network. Options are ``'STC-<score>'`` (statistical test centrality) with score ``P``, ``LP``, ``VE`` or ``LPxVE`` (e.g. ``'STC-P'``, ``'STC-LPxVE'``) (see :ref:`diffnet`).
 - ``ranking_alg``: Ranking algorithm applied to the differential network. Options include ``'PageRank+'``, ``'PageRank'``, ``'MeanEdgeRank'``, ``'MedianEdgeRank'``, ``'MaxEdgeRank'``, ``'nodeRank'``, ``'MeanProductRank'``, ``'MedianProductRank'``, ``'MaxProductRank'``, ``'MeanMinRank'``, ``'MedianMinRank'`` and ``'MaxMinRank'``. Defaults to ``'PageRank+'``.
-- ``filter_method``: Filtering method. Options include ``'degree'``, ``'density'``. Required when ``filter_target`` is not ``None``.
-- ``filter_param``: Parameter controlling the filtering strength.
+- ``filter_method``: Filtering method. Options include ``'degree'``, ``'density'``, and with ``filter_target='differential'`` also ``'permutation'`` (keep the edges significant in the permutation test; requires ``n_permutations > 0``). Required when ``filter_target`` is not ``None``.
+- ``filter_param``: Parameter controlling the filtering strength. For ``'permutation'`` the family-wise error rate; ``0.0`` (default) means ``alpha``.
 - ``filter_target``: Which network to filter. ``None`` (default) performs no filtering. ``'context-specific'`` filters the two context networks *before* constructing the differential network (using ``filter_metric`` and ``filter_rule``); ``'differential'`` filters the differential network *after* its construction, directly on the computed ``edge_metric`` (in this case ``filter_metric`` and ``filter_rule`` are ignored). When ``filter_target`` is not ``None``, ``filter_method`` must be provided.
 - ``filter_metric``: Edge metric used for filtering. Options include ``'raw-P'`` (unadjusted p-value), ``'adj-P'`` (multiple testing-adjusted p-value) and ``'transformed-E'`` (variance-explained effect size, ``VE``). Only used when ``filter_target='context-specific'``.
 - ``filter_rule``: Rule used to integrate the two networks during filtering. Options include ``'union'`` and ``'zero'``. Only used when ``filter_target='context-specific'``.
@@ -212,6 +212,11 @@ Parameters:
 - ``metric_pvalue``: P-value the p-value based scores (``P``, ``LP``, ``LPxVE`` and ``diff-Z``) are computed from: ``'adj-P'`` (multiple testing-adjusted) or ``'raw-P'`` (unadjusted). Both p-values are always stored, so the adjusted p-values remain available when the metrics use ``'raw-P'``. For the ``STC`` node metrics it selects the adjusted or unadjusted node test p-value; both are kept in the node output. Defaults to ``'adj-P'``.
 - ``num_workers``: Number of parallel workers used during score computation. Defaults to ``1``.
 - ``n_min_valid``: Minimum number of samples, after pairwise removal of missing values, that a pairwise association test must be based on. Edges tested on fewer samples in either context are removed from both context networks. Defaults to ``10``.
+- ``n_permutations``: Number of context-label permutations for the permutation test of the differential edges (see :ref:`permutation`). ``0`` (default) skips the test. With ``n_permutations > 0``, the differential edges get the columns ``p_perm`` and ``significant`` and the ranking the column ``supported``. Cannot be combined with ``filter_target='context-specific'``.
+- ``permutation_seed``: Seed of the permutations. ``None`` draws one; it is stored in the returned configuration.
+- ``permutation_strata``: Optional group of every sample (samples of ``context1`` first) to permute the context labels only within groups, e.g. a confounder.
+- ``permutation_jobs``: Number of processes for the permutation test. Defaults to ``1``.
+- ``alpha``: Family-wise error rate of the permutation test and significance level of the node tests for ``supported``. Defaults to ``0.05``.
 - ``project_path``: Optional directory where intermediate results and output files will be stored.
 - ``name1``, ``name2``: Names of the two contexts used for labeling and output file generation.
 
@@ -461,7 +466,7 @@ Parameters:
 
 - ``edges_diff``: pandas DataFrame containing the differential edge scores (as returned by :func:`compute_diff_edges`).
 - ``edge_metric``: Name of the differential edge-metric column to filter on.
-- ``filter_method``: Filtering method to apply. Options include ``'degree'`` or ``'density'``.
+- ``filter_method``: Filtering method to apply. Options include ``'degree'``, ``'density'`` or ``'permutation'`` (keep the edges with ``p_perm < filter_param``; requires the ``p_perm`` column of :ref:`permutation`).
 - ``filter_param``: Parameter controlling the strength or threshold of the filtering method.
 - ``path``: Optional path to save the filtered edges and per-node statistics as CSV files. Defaults to None.
 
@@ -488,6 +493,67 @@ Example:
 
 .. note::
     Edge filtering can substantially reduce the runtime of **moDiNA** for large datasets.
+
+
+.. _permutation:
+
+Permutation Test of the Differential Edges (``permutation_test``)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+A differential edge metric measures how much an association changes between the contexts, but it is not a calibrated
+test statistic: ``diff-Z``, for instance, is built from multiple testing-adjusted p-values. How large a difference has
+to be to exceed chance depends on the data (sample sizes, density of the association background, rare categories,
+missing values). The permutation test answers this for the data at hand. The context labels are permuted (keeping the
+context sizes), both context networks and the edge metric are recomputed with the same settings, and the largest edge
+value of every permuted network is recorded. The adjusted p-value of an edge is the share of permutations whose largest
+edge value reaches the observed value of the edge,
+
+.. math::
+
+   p_{\text{perm}}(e) = \frac{1 + \#\{b : \max_{e'} T^*_b(e') \ge T(e)\}}{1 + B},
+
+the single-step maxT procedure of Westfall and Young (1993), which controls the family-wise error rate over all edges.
+Comparing with the maximum of the permuted network, rather than with each edge's own permutation distribution, keeps
+the test valid for edges of variables with very rare categories, whose own permutation distribution is degenerate.
+
+The edge metric itself is not changed: it remains the measure of how much an association changes, and the permutation
+test adds whether the change exceeds chance. The test assumes that the samples are exchangeable between the contexts
+under the null hypothesis (use ``strata`` to permute only within groups, e.g. of a confounder), and it also flags
+differences that arise from a different composition of the contexts. It requires an edge metric on a comparable scale
+across test types, such as ``diff-Z`` (other metrics give a warning). Every permutation repeats the context network
+inference, so the runtime grows with ``n_permutations``; the smallest attainable p-value is
+:math:`1 / (B + 1)`, and a p-value near ``alpha`` needs more permutations to be decided.
+
+Parameters:
+
+- ``context1``, ``context2``, ``meta_file``: as for :func:`diffnet_analysis`.
+- ``edge_metric``: Edge metric to test. Defaults to ``'diff-Z'``.
+- ``n_permutations``: Number of permutations. Defaults to ``1000``.
+- ``alpha``: Family-wise error rate for the ``significant`` column. Defaults to ``0.05``.
+- ``seed``: Seed of the permutations. Permutation *i* uses a generator seeded with ``(seed, i)``, so the result does not depend on ``n_jobs``.
+- ``n_jobs``: Number of processes. Defaults to ``1``.
+- ``strata``: Optional group of every sample (samples of ``context1`` first) to permute only within groups.
+- ``test_type``, ``correction``, ``correction_scope``, ``nan_value``, ``n_min_valid``, ``metric_pvalue``: the settings of the analysis whose edges are tested.
+
+Returns:
+
+A DataFrame with the columns ``label1``, ``label2``, the edge metric, ``p_perm`` and ``significant``, one row per
+edge. ``attrs['null_max']`` holds the largest edge value of every permutation.
+
+Example:
+
+.. code-block:: python
+
+    from modina import permutation_test, filter_differential
+
+    perm = permutation_test(context1, context2, meta_file=meta, edge_metric='diff-Z',
+                            n_permutations=10000, seed=1, n_jobs=8, nan_value=-99)
+    significant_edges = perm[perm['significant']]
+
+    # or within the full analysis, ranking on the significant edges only
+    ranking, edges_diff, nodes_diff, config = diffnet_analysis(
+        context1, context2, meta, edge_metric='diff-Z', node_metric='STC-LPxVE', ranking_alg='MaxMinRank',
+        nan_value=-99, n_permutations=10000, permutation_seed=1, permutation_jobs=8,
+        filter_target='differential', filter_method='permutation')
 
 
 .. _diffnet:

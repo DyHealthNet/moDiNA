@@ -257,7 +257,7 @@ Differential Network Analysis Parameters (``diff_net_analysis.*``)
    * - ``diff_net_analysis.filter_method``
      - ``string``
      - ``''``
-     - Method to filter edges. One of: ``degree``, ``density``. Required when ``filter_target`` is set.
+     - Method to filter edges. One of: ``degree``, ``density``, and with ``filter_target = 'differential'`` also ``permutation`` (keep the edges significant in the permutation test at ``alpha``; requires ``n_permutations > 0``). Required when ``filter_target`` is set.
    * - ``diff_net_analysis.filter_param``
      - ``integer / float``
      - ``2``
@@ -290,6 +290,22 @@ Differential Network Analysis Parameters (``diff_net_analysis.*``)
      - ``string``
      - ``'bh'``
      - Multiple testing correction method applied to association p-values. One of: ``bh`` (Benjamini–Hochberg), ``by`` (Benjamini–Yekutieli). The unadjusted p-value is stored as ``raw-P``, the adjusted one as ``adj-P``.
+   * - ``diff_net_analysis.n_permutations``
+     - ``integer``
+     - ``0``
+     - Number of context-label permutations for the permutation test of the differential edges (single-step maxT, Westfall & Young); ``0`` skips it. With ``n_permutations > 0``, every differential edge file (``permutation/*_perm_edge_metrics.csv``) gets ``p_perm`` (family-wise error adjusted) and ``significant`` (``p_perm < alpha``), the rankings get ``supported`` (node test with adjusted p < ``alpha``, or a significant edge), and ``permutation/permutation_null.csv`` holds the largest edge value of every permutation and edge metric. Requires an edge metric on a comparable scale across test types (``diff-Z``; others give a warning). Cannot be combined with ``filter_target = 'context-specific'``.
+   * - ``diff_net_analysis.permutation_seed``
+     - ``integer``
+     - ``1``
+     - Seed of the permutations. Permutation *i* is seeded with (``permutation_seed``, *i*), so the result does not depend on ``permutation_chunks``.
+   * - ``diff_net_analysis.permutation_chunks``
+     - ``integer``
+     - ``10``
+     - Number of jobs the permutations are split into (each uses the process cpus, 8 by default).
+   * - ``diff_net_analysis.alpha``
+     - ``float``
+     - ``0.05``
+     - Family-wise error rate of the permutation test (``significant``, ``filter_method = 'permutation'``) and significance level of the node tests for ``supported``.
    * - ``diff_net_analysis.metric_pvalue``
      - ``string``
      - ``'adj-P'``
